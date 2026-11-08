@@ -1,10 +1,11 @@
 <div align="center">
   <img src="docs/logo.png" width="128" alt="The Statusify logo" />
   <h1>Statusify v3.0.0</h1>
-  <p><strong>Synced Spotify lyrics on your Discord status. Free and open source, for Windows.</strong></p>
+  <p><strong>Synced Spotify lyrics on your Discord status. Free and open source, for Windows, with beta Linux support.</strong></p>
 
   ![Statusify v3.0.0](https://img.shields.io/badge/Statusify-v3.0.0-brightgreen?style=for-the-badge)
   ![Platform: Windows 10/11](https://img.shields.io/badge/Platform-Windows%2010%2F11-0078d6?style=for-the-badge)
+  ![Linux: beta](https://img.shields.io/badge/Linux-beta-fcc624?style=for-the-badge&logo=linux&logoColor=black)
   ![License: MIT](https://img.shields.io/badge/License-MIT-yellow?style=for-the-badge)
   [![Tests](https://github.com/KurepaBoss/Statusify/actions/workflows/tests.yml/badge.svg)](https://github.com/KurepaBoss/Statusify/actions/workflows/tests.yml)
 
@@ -19,6 +20,9 @@
 ---
 
 ## 🌟 Overview
+
+> 🐧 **Linux support is now in beta.** Statusify runs on Linux with the native Spotify client and Spicetify; it has been tested on Arch Linux with Hyprland. There is no packaged release yet: you build and install it from source. See [Linux installation](docs/linux.md) for the steps and the known limitations.
+
 **Statusify** shows what you're listening to on Spotify as your Discord status, with the lyric being sung right now, and gives you a lyrics window, a listening history and a few stats on the desktop.
 
 Spotify itself supplies the song and its exact playback position: a small extension (the *bridge*) runs inside Spotify through [Spicetify](https://spicetify.app) and talks to Statusify over a local WebSocket. Statusify maps the position to the right lyric line and hands it to the Discord desktop app over Discord's local Rich Presence pipe. Nothing goes through a Statusify server, because there isn't one, and you don't need an API key.
@@ -118,6 +122,10 @@ You need 64-bit Windows 10 or 11, the **desktop Discord app** (not Discord in a 
 The installer is for you alone and asks for no administrator rights.
 
 > **Windows may warn you the first time.** The installer isn't code-signed, so SmartScreen can say "Windows protected your PC": **More info → Run anyway**. Each release also carries a `SHA256SUMS.txt`; to check your download, run `Get-FileHash .\Statusify-Setup.exe -Algorithm SHA256` in PowerShell and compare the result with the line for `Statusify-Setup.exe`.
+
+### 🐧 Linux (beta)
+
+Linux support is new and still in beta. There is no installer or package yet: build it from source with `scripts/install-linux.sh`, which installs Statusify for your user with an entry in your application launcher. [Linux installation](docs/linux.md) has the prerequisites, the Spicetify setup and the known limitations (on Wayland compositors such as Hyprland, window positioning, always-on-top and global hotkeys depend on the compositor). Bug reports from Linux users are very welcome in [Issues](https://github.com/KurepaBoss/Statusify/issues).
 
 ### First run
 

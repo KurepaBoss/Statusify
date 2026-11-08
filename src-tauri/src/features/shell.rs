@@ -116,6 +116,9 @@ fn write_app_id(ctx: &Ctx, id: &str) -> Result<(), String> {
 /// connect again with the App ID in .env. This is also how a profile switch
 /// takes effect, with no restart. Returns the id in use.
 fn reconnect_discord(ctx: &Arc<Ctx>) -> Result<String, String> {
+    if crate::platform::rpc_disabled() {
+        return Err(crate::platform::RPC_DISABLED_NOTE.into());
+    }
     let id = configured_app_id(ctx).or_else(running_app_id).ok_or("No Discord App ID yet. Add one under Discord first.")?;
     // A changed id needs a fresh connection; the same id can try the core
     // feature's lighter pipe reset first (when it has one).
@@ -183,6 +186,7 @@ fn set_autostart(ctx: &Ctx, on: bool) -> Result<bool, String> {
 
 /// The first builds of this app registered as "Statusify" (the name the Python
 /// app's switch deletes). Move that entry to this app's own name, once.
+#[cfg(windows)]
 fn migrate_startup_entry(ctx: &Ctx) {
     use crate::autostart::{migrate_legacy, Migration, RunKeys};
     let Ok(exe) = std::env::current_exe() else { return };
@@ -195,9 +199,12 @@ fn migrate_startup_entry(ctx: &Ctx) {
     }
 }
 
+#[cfg(not(windows))]
+fn migrate_startup_entry(_ctx: &Ctx) {}
+
 /// Open the data folder in Explorer.
 fn open_data_dir(ctx: &Ctx) -> Result<(), String> {
-    std::process::Command::new("explorer.exe")
+    std::process::Command::new(if cfg!(windows) { "explorer.exe" } else { "xdg-open" })
         .arg(&ctx.data_dir)
         .spawn()
         .map(|_| ())
@@ -206,6 +213,7 @@ fn open_data_dir(ctx: &Ctx) -> Result<(), String> {
 
 // ── Desktop shortcut / restart ───────────────────────────────────
 
+#[cfg(any(windows, test))]
 fn ps_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "''"))
 }
@@ -215,11 +223,8 @@ fn no_window(c: &mut std::process::Command) -> &mut std::process::Command {
     use std::os::windows::process::CommandExt;
     c.creation_flags(0x0800_0000) // CREATE_NO_WINDOW
 }
-#[cfg(not(windows))]
-fn no_window(c: &mut std::process::Command) -> &mut std::process::Command {
-    c
-}
 
+#[cfg(windows)]
 fn create_desktop_shortcut() -> Result<String, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let dir = exe.parent().map(|p| p.to_path_buf()).unwrap_or_default();
@@ -240,6 +245,22 @@ fn create_desktop_shortcut() -> Result<String, String> {
     let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
     crate::log("Shortcut created on Desktop");
     Ok(path)
+}
+
+#[cfg(not(windows))]
+fn create_desktop_shortcut() -> Result<String, String> {
+    let source = crate::platform::xdg_dir("XDG_DATA_HOME", ".local/share")
+        .ok_or("HOME is not set")?.join("applications/com.statusify.app.desktop");
+    let out = std::process::Command::new("xdg-user-dir").arg("DESKTOP").output().map_err(|e| e.to_string())?;
+    if !out.status.success() { return Err("Could not find your Desktop folder".into()); }
+    let desktop = std::path::PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
+    if !desktop.is_absolute() { return Err("Desktop folder must be an absolute path".into()); }
+    std::fs::create_dir_all(&desktop).map_err(|e| e.to_string())?;
+    let target = desktop.join("Statusify.desktop");
+    std::fs::copy(source, &target).map_err(|e| e.to_string())?;
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?;
+    Ok(target.to_string_lossy().into_owned())
 }
 
 /// Start a fresh copy a moment after this one exits (so the single-instance
@@ -267,8 +288,15 @@ pub fn relaunch_command(exe: &std::path::Path) -> std::process::Command {
         c
     };
     #[cfg(not(windows))]
-    let mut c = std::process::Command::new(exe);
+    let mut c = {
+        let mut c = std::process::Command::new("sh");
+        c.args(["-c", "sleep 1; exec \"$1\"", "statusify-restart"]).arg(exe);
+        c
+    };
     c.env_remove("DISCORD_APP_ID");
+    if crate::platform::rpc_disabled() {
+        c.env("STATUSIFY_DISABLE_RPC", "1");
+    }
     c
 }
 
@@ -297,7 +325,8 @@ impl Inner {
             "tray": self.tray.exists(),
             "hotkey_errors": *self.errors.lock().unwrap(),
             "app_id_set": configured.is_some() || running_app_id().is_some(),
-            "needs_restart": configured != running_app_id(),
+            "rpc_disabled": crate::platform::rpc_disabled(),
+            "needs_restart": !crate::platform::rpc_disabled() && configured != running_app_id(),
         });
         let mut last = self.pushed.lock().unwrap();
         if *last != v {
@@ -319,6 +348,8 @@ impl Inner {
         let defaults: serde_json::Map<String, Value> = hk::BINDINGS.iter().map(|b| (b.0.to_string(), json!(b.2))).collect();
         json!({
             "version": env!("CARGO_PKG_VERSION"),
+            "platform": std::env::consts::OS,
+            "rpc_disabled": crate::platform::rpc_disabled(),
             "data_dir": ctx.data_dir.to_string_lossy(),
             "data_dir_mode": crate::datadir::current_mode().map(|m| m.id()),
             "data_dir_label": crate::datadir::current_mode().map(|m| m.label()),
@@ -331,7 +362,7 @@ impl Inner {
             "app_id_set": active.is_some(),
             "active_app_id": active,
             "running_app_id": running_app_id(),
-            "needs_restart": configured_app_id(ctx) != running_app_id(),
+            "needs_restart": !crate::platform::rpc_disabled() && configured_app_id(ctx) != running_app_id(),
             "profiles": profiles,
         })
     }
@@ -445,7 +476,9 @@ impl Feature for Shell {
                 }
                 write_app_id(ctx, &id)?;
                 // Takes effect now: no restart (Python needed Switch, then Reconnect).
-                reconnect_discord(ctx)?;
+                if !crate::platform::rpc_disabled() {
+                    reconnect_discord(ctx)?;
+                }
                 me.push_state(ctx);
                 Ok(me.state(ctx))
             }

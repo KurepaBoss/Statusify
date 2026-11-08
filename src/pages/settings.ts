@@ -374,11 +374,14 @@ function build(): HTMLElement {
   page.append(
     reg(h("div", "set-banner", bannerText, bannerBtn), (el) => {
       const missing = shell.app_id_set === false;
-      el.hidden = !(missing || shell.needs_restart === true);
-      bannerText.textContent = missing
+      const disabled = shell.rpc_disabled === true;
+      el.hidden = !(disabled || missing || shell.needs_restart === true);
+      bannerText.textContent = disabled
+        ? "Discord sharing is off for this launch. Open Spotify and play a song to see lyrics."
+        : missing
         ? "No Discord Application ID yet, so your status is off. Add one under Discord below."
         : "The saved Discord Application ID is not the one in use yet. Press Reconnect under Discord, or restart Statusify.";
-      bannerBtn.hidden = missing;
+      bannerBtn.hidden = disabled || missing;
     }),
   );
 
@@ -589,7 +592,7 @@ function build(): HTMLElement {
     { title: "Close to the tray", desc: "Closing the window keeps Statusify and your Discord status running.", ctl: prefSwitch("close_to_tray") },
     { title: "Start minimised to the tray", ctl: prefSwitch("start_minimized") },
     {
-      title: "Launch when Windows starts",
+      title: "Launch at sign-in",
       desc: "Starts Statusify when you sign in. This switch is separate from the old Python Statusify's.",
       ctl: sw(() => !!shell.autostart, async (v) => {
         const before = !!shell.autostart;
@@ -882,7 +885,7 @@ function appIdDialog(firstRun: boolean) {
           return false;
         }
         // The connection starts straight away; no restart needed.
-        window.setTimeout(() => toast("Saved. Connecting to Discord…"), 50);
+        window.setTimeout(() => toast(shell.rpc_disabled ? "Saved. Discord sharing stays off." : "Saved. Connecting to Discord…"), 50);
         if (firstRun && !snap?.bridge_connected) window.setTimeout(() => spotifySetupDialog(true), 400);
       },
     },
@@ -1042,7 +1045,7 @@ export function mount(root: HTMLElement) {
   call<string[]>("settings", "fonts").then((f) => (fonts = f)).finally(syncAll).catch(() => undefined);
   void refreshPrefs();
   void refreshShell().then(() => {
-    if (shell.app_id_set === false) appIdDialog(true);
+    if (shell.app_id_set === false && !shell.rpc_disabled) appIdDialog(true);
   });
   bindKeys();
 }

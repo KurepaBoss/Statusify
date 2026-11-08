@@ -240,6 +240,10 @@ fn fonts_cached() -> Vec<String> {
 
 /// Installed lyric fonts, the default first (statusify_textrender.available_families).
 pub fn installed_fonts() -> Vec<String> {
+    #[cfg(not(windows))]
+    return crate::platform::font_families();
+    #[cfg(windows)]
+    {
     let mut dirs = vec![std::path::PathBuf::from(std::env::var_os("WINDIR").unwrap_or_else(|| r"C:\Windows".into())).join("Fonts")];
     if let Some(l) = std::env::var_os("LOCALAPPDATA") {
         dirs.push(std::path::PathBuf::from(l).join("Microsoft").join("Windows").join("Fonts"));
@@ -251,6 +255,7 @@ pub fn installed_fonts() -> Vec<String> {
         }
     }
     fonts_from_files(&names)
+    }
 }
 
 pub fn fonts_from_files(files_lower: &[String]) -> Vec<String> {

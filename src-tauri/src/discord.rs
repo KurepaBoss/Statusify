@@ -9,7 +9,10 @@
 use serde_json::{json, Value};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
+#[cfg(windows)]
 use tokio::net::windows::named_pipe::{ClientOptions, NamedPipeClient};
+#[cfg(unix)]
+use tokio::net::UnixStream;
 use futures_util::FutureExt;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
@@ -36,7 +39,10 @@ async fn read_frame<R: AsyncReadExt + Unpin>(r: &mut R) -> std::io::Result<Value
     serde_json::from_slice(&body).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
 }
 
+#[cfg(windows)]
 pub const PIPE_PREFIX: &str = r"\\.\pipe\discord-ipc-";
+#[cfg(unix)]
+pub const PIPE_PREFIX: &str = "discord-ipc-";
 
 /// A write or the handshake reply taking longer than this means Discord has
 /// stopped reading (a hung client, or a game holding the pipe): drop the
@@ -113,8 +119,29 @@ impl ConnLog {
     }
 }
 
-fn open_pipe(prefix: &str) -> Option<NamedPipeClient> {
+#[cfg(windows)]
+async fn open_pipe(prefix: &str) -> Option<NamedPipeClient> {
     (0..10).find_map(|i| ClientOptions::new().open(format!("{prefix}{i}")).ok())
+}
+
+#[cfg(unix)]
+async fn open_pipe(prefix: &str) -> Option<UnixStream> {
+    // Respect private absolute prefixes used by harnesses; never fall back to
+    // the real Discord sockets when an explicit prefix was supplied.
+    let prefixes = if std::path::Path::new(prefix).is_absolute() {
+        vec![std::path::PathBuf::from(prefix)]
+    } else {
+        crate::platform::discord_socket_prefixes(prefix)
+    };
+    for base in prefixes {
+        for i in 0..10 {
+            let path = format!("{}{i}", base.display());
+            if let Ok(Ok(stream)) = tokio::time::timeout(PIPE_TIMEOUT, UnixStream::connect(path)).await {
+                return Some(stream);
+            }
+        }
+    }
+    None
 }
 
 /// Presence updates for the connection task: Some(activity) or None to clear.
@@ -214,6 +241,9 @@ async fn timed<T>(limit: Duration, what: &str, f: impl std::future::Future<Outpu
 /// Discord counts frames, not connections), and a stale replay would spend a
 /// frame the ledger never saw.
 pub async fn run(app_id: String, rx: mpsc::UnboundedReceiver<Update>, status: impl Fn(Status) + Send + 'static) {
+    if crate::platform::rpc_disabled() {
+        return;
+    }
     run_on(&LINK, PIPE_PREFIX, app_id, rx, status).await
 }
 
@@ -224,7 +254,7 @@ pub async fn run_on(link: &Link, prefix: &str, app_id: String, mut rx: mpsc::Unb
     let mut conn_log = ConnLog::default();
     loop {
         let mut up_since = None;
-        let ended = match open_pipe(prefix) {
+        let ended = match open_pipe(prefix).await {
             None => Ended::Missing,
             Some(pipe) => {
                 let (mut rd, mut wr) = tokio::io::split(pipe);
@@ -349,7 +379,7 @@ pub async fn run_on(link: &Link, prefix: &str, app_id: String, mut rx: mpsc::Unb
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod tests {
     use super::*;
     use tokio::net::windows::named_pipe::{NamedPipeServer, ServerOptions};

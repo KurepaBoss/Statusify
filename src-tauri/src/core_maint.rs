@@ -28,8 +28,11 @@ pub fn setup_name(version: &str) -> String {
 pub const BRIDGE_JS: &[u8] = include_bytes!("../resources/lyrics-bridge.js");
 pub const SETUP_PS1: &[u8] = include_bytes!("../resources/setup-spicetify.ps1");
 
+#[cfg(windows)]
 const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
+#[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+#[cfg(windows)]
 const DETACHED: u32 = 0x0000_0008 | 0x0000_0200; // DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
 
 // ── Updates ───────────────────────────────────────────────────────
@@ -296,7 +299,7 @@ pub async fn download_verified(client: &reqwest::Client, url: &str, sums_url: &s
 /// Installed by the Setup.exe (its uninstaller sits beside the app) in a
 /// release build. A portable exe or a dev build updates through the browser.
 pub fn is_installed(app_dir: &Path) -> bool {
-    !cfg!(debug_assertions) && app_dir.join("uninstall.exe").exists()
+    cfg!(windows) && !cfg!(debug_assertions) && app_dir.join("uninstall.exe").exists()
 }
 
 /// Run the installer silently a few seconds from now, detached, so this
@@ -305,6 +308,7 @@ pub fn is_installed(app_dir: &Path) -> bool {
 /// /UPDATE tells it this is an update, not a fresh install: it installs over
 /// the old files without running the old uninstaller, so the Start-menu and
 /// desktop shortcuts and the "launch when Windows starts" entry stay as they were.
+#[cfg(windows)]
 pub fn launch_silent_update(setup: &Path) -> std::io::Result<()> {
     use std::os::windows::process::CommandExt;
     let cmd = format!("Start-Sleep -Seconds 3; & '{}' /S /R /UPDATE", setup.display().to_string().replace('\'', "''"));
@@ -322,7 +326,15 @@ pub fn launch_silent_update(setup: &Path) -> std::io::Result<()> {
 /// into Spotify's xpui bundle and that copy is what runs. Restarting Spotify
 /// does not re-read the source.
 pub fn injected_bridge_path(appdata: &Path) -> PathBuf {
-    appdata.join("Spotify").join("Apps").join("xpui").join("extensions").join("lyrics-bridge.js")
+    let mut spotify = appdata.join("Spotify");
+    #[cfg(not(windows))]
+    if let Ok(config) = std::fs::read_to_string(appdata.join("spicetify/config-xpui.ini")) {
+        if let Some(path) = config.lines().filter_map(|line| line.split_once('='))
+            .find_map(|(key, value)| (key.trim() == "spotify_path").then(|| PathBuf::from(value.trim())))
+            .filter(|p| p.is_absolute())
+        { spotify = path; }
+    }
+    spotify.join("Apps").join("xpui").join("extensions").join("lyrics-bridge.js")
 }
 
 /// True when the bridge Spotify runs differs from ours. False when we can't
@@ -364,8 +376,13 @@ pub fn install_bridge(appdata: &Path, ours: &[u8]) -> Result<BridgeInstall, Stri
 /// Write the setup script and bridge to a stable folder for the repair.
 pub fn stage_repair_files(dir: &Path) -> std::io::Result<(PathBuf, PathBuf)> {
     std::fs::create_dir_all(dir)?;
-    let (s, b) = (dir.join("setup-spicetify.ps1"), dir.join("lyrics-bridge.js"));
-    std::fs::write(&s, SETUP_PS1)?;
+    let (name, content) = if cfg!(windows) {
+        ("setup-spicetify.ps1", SETUP_PS1)
+    } else {
+        ("setup-spicetify.sh", include_bytes!("../resources/setup-spicetify.sh").as_slice())
+    };
+    let (s, b) = (dir.join(name), dir.join("lyrics-bridge.js"));
+    std::fs::write(&s, content)?;
     std::fs::write(&b, BRIDGE_JS)?;
     Ok((s, b))
 }
@@ -373,6 +390,7 @@ pub fn stage_repair_files(dir: &Path) -> std::io::Result<(PathBuf, PathBuf)> {
 /// Open the Spicetify setup script in its own visible console window (it
 /// re-wires the bridge and runs `spicetify apply`, restarting Spotify).
 /// Only ever called from the user's "repair" click.
+#[cfg(windows)]
 pub fn launch_repair(script: &Path, bridge: &Path) -> std::io::Result<()> {
     use std::os::windows::process::CommandExt;
     std::process::Command::new("powershell")
@@ -387,6 +405,7 @@ pub fn launch_repair(script: &Path, bridge: &Path) -> std::io::Result<()> {
 }
 
 /// Spotify.exe is running (false on any failure: no warning).
+#[cfg(windows)]
 pub fn spotify_running() -> bool {
     use std::os::windows::process::CommandExt;
     std::process::Command::new("tasklist")
@@ -723,7 +742,7 @@ mod tests {
         assert!(!is_installed(&d));
         std::fs::write(d.join("uninstall.exe"), b"x").unwrap();
         // Tests build with debug assertions off under --release, as shipped.
-        assert_eq!(is_installed(&d), !cfg!(debug_assertions));
+        assert_eq!(is_installed(&d), cfg!(windows) && !cfg!(debug_assertions));
         let _ = std::fs::remove_dir_all(d);
     }
 
@@ -743,8 +762,26 @@ mod tests {
         std::fs::write(&inj, b"v2").unwrap();
         assert!(!bridge_needs_apply(&appdata, b"v2"));
         let (s, b) = stage_repair_files(&appdata.join("stage")).unwrap();
-        assert_eq!(std::fs::read(s).unwrap(), SETUP_PS1);
+        assert_eq!(std::fs::read(s).unwrap(), if cfg!(windows) { SETUP_PS1 } else { include_bytes!("../resources/setup-spicetify.sh").as_slice() });
         assert_eq!(std::fs::read(b).unwrap(), BRIDGE_JS);
         let _ = std::fs::remove_dir_all(appdata);
     }
+}
+
+#[cfg(not(windows))]
+pub fn launch_silent_update(_setup: &Path) -> std::io::Result<()> {
+    Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "Linux builds are updated using the Linux installer script"))
+}
+
+#[cfg(not(windows))]
+pub fn launch_repair(script: &Path, bridge: &Path) -> std::io::Result<()> {
+    // Run in a terminal so the user can see Spicetify errors.
+    let terminal = std::env::var("TERMINAL").unwrap_or_else(|_| "kitty".into());
+    std::process::Command::new(terminal).args(["-e", "bash"]).arg(script).arg(bridge).spawn().map(|_| ())
+}
+
+#[cfg(not(windows))]
+pub fn spotify_running() -> bool {
+    std::process::Command::new("pgrep").args(["-x", "spotify"])
+        .status().map(|s| s.success()).unwrap_or(false)
 }

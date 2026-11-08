@@ -47,7 +47,7 @@ impl Mode {
         match self {
             Mode::Env => "set by STATUSIFY_DATA_DIR",
             Mode::Portable => "portable: data files sit next to the app",
-            Mode::AppData => "your user profile (%APPDATA%\\Statusify)",
+            Mode::AppData => if cfg!(windows) { "your user profile (%APPDATA%\\Statusify)" } else { "your user data folder ($XDG_DATA_HOME/statusify)" },
         }
     }
 }
@@ -82,11 +82,19 @@ pub fn resolve(env_dir: Option<OsString>, exe_dir: Option<&Path>, appdata: Optio
 /// The real environment: STATUSIFY_DATA_DIR, the running exe's folder, %APPDATA%.
 pub fn choose() -> Resolved {
     let exe = std::env::current_exe().ok();
-    let r = resolve(
+    let mut r = resolve(
         std::env::var_os("STATUSIFY_DATA_DIR"),
         exe.as_deref().and_then(|p| p.parent()),
         std::env::var_os("APPDATA").map(PathBuf::from).as_deref(),
     );
+    #[cfg(not(windows))]
+    if std::env::var_os("STATUSIFY_DATA_DIR").is_none_or(|s| s.to_string_lossy().trim().is_empty())
+        && !exe.as_deref().and_then(|p| p.parent()).is_some_and(|d| DATA_FILES.iter().any(|f| d.join(f).is_file()))
+    {
+        if let Some(base) = crate::platform::xdg_dir("XDG_DATA_HOME", ".local/share") {
+            r = Resolved { dir: base.join("statusify"), mode: Mode::AppData };
+        }
+    }
     let _ = MODE.set(r.mode);
     r
 }
@@ -191,7 +199,7 @@ mod tests {
             [Mode::Env, Mode::Portable, Mode::AppData].map(Mode::id),
             ["env", "portable", "appdata"]
         );
-        assert!(Mode::AppData.label().contains("%APPDATA%\\Statusify"));
+        assert!(Mode::AppData.label().contains(if cfg!(windows) { "%APPDATA%\\Statusify" } else { "$XDG_DATA_HOME/statusify" }));
         assert!(Mode::Env.label().contains("STATUSIFY_DATA_DIR"));
     }
 

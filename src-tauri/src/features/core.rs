@@ -99,7 +99,7 @@ pub fn state_json(e: &Engine, cfg: &Config) -> Value {
     let is_song = !uri.is_empty() && cfg.get("offsets", &offset_key(&uri)).is_some_and(|v| !v.is_empty());
     let gap = current_gap(&snap, offset, now);
     let play = play_info(&snap, now);
-    let rpc_enabled = e.core.rpc_enabled();
+    let rpc_enabled = e.core.rpc_enabled() && !crate::platform::rpc_disabled();
     let lrclib = e.lrclib_enabled.load(std::sync::atomic::Ordering::Relaxed);
     e.core.with(|c| {
         let left = c.sleep.remaining(inst, play.as_ref());
@@ -124,7 +124,7 @@ pub fn state_json(e: &Engine, cfg: &Config) -> Value {
             "update_available": c.update.clone(),
             "bridge_warning": c.bridge_warning,
             "bridge_outdated": c.bridge_outdated,
-            "discord_error": if c.presence_running { crate::discord::LINK.error() } else { String::new() },
+            "discord_error": if crate::platform::rpc_disabled() { crate::platform::RPC_DISABLED_NOTE.into() } else if c.presence_running { crate::discord::LINK.error() } else { String::new() },
         })
     })
 }
@@ -185,6 +185,7 @@ pub fn act(env: &Env, action: &str, args: &Value) -> Result<Value, String> {
             } else {
                 args.get("enabled").and_then(|v| v.as_bool()).ok_or("enabled: true/false expected")?
             };
+            if on && crate::platform::rpc_disabled() { return Err(crate::platform::RPC_DISABLED_NOTE.into()); }
             e.core.set_rpc_enabled(on);
             crate::log(&format!("RPC {}", if on { "enabled" } else { "disabled" }));
         }
@@ -264,6 +265,7 @@ pub fn act(env: &Env, action: &str, args: &Value) -> Result<Value, String> {
             }
         }
         "test_presence" => {
+            if crate::platform::rpc_disabled() { return Err(crate::platform::RPC_DISABLED_NOTE.into()); }
             let running = e.core.with(|c| c.presence_running);
             if !running {
                 return Err("No Discord Application ID yet, so there is nothing to test. Add one under Discord first.".into());
@@ -368,7 +370,7 @@ fn update_failed(err: &str, url: &str) -> Value {
 
 impl Core {
     fn env<'a>(ctx: &'a Arc<Ctx>) -> Env<'a> {
-        Env { engine: &ctx.engine, config: &ctx.config, outbox: &ctx.outbox, appdata: std::env::var_os("APPDATA").map(PathBuf::from) }
+        Env { engine: &ctx.engine, config: &ctx.config, outbox: &ctx.outbox, appdata: crate::platform::spicetify_root() }
     }
 
     fn push(&self, ctx: &Ctx) {
@@ -626,7 +628,7 @@ impl Feature for Core {
         me.rt.lock().unwrap().gate = update_gate_from(&ctx.config);
         let c = ctx.clone();
         tokio::spawn(async move {
-            if let Some(a) = std::env::var_os("APPDATA").map(PathBuf::from) {
+            if let Some(a) = crate::platform::spicetify_root() {
                 let e = c.engine.clone();
                 let _ = tokio::task::spawn_blocking(move || install_bridge(&e, &a)).await;
             }

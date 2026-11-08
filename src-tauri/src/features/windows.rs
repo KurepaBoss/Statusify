@@ -213,8 +213,14 @@ fn place(inner: &I, w: &WebviewWindow, i: usize, size: Option<(i32, i32)>, pos: 
     inner.mark_own_move(i);
 }
 
+#[cfg(windows)]
 fn hwnd_of(w: &WebviewWindow) -> Option<isize> {
     w.hwnd().ok().map(|h| h.0 as isize)
+}
+
+#[cfg(not(windows))]
+fn hwnd_of(_w: &WebviewWindow) -> Option<isize> {
+    None
 }
 
 /// Clip the mini window to its pill so the transparent corners are not hit.

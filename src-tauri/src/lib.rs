@@ -1,6 +1,6 @@
 mod app_icon;
 mod bridge;
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod bench_bridge;
 mod config;
 mod db;
@@ -15,8 +15,14 @@ mod shell_hotkeys;
 mod shell_tray;
 mod shell_window;
 mod state;
+#[cfg(windows)]
 mod autostart;
+#[cfg(not(windows))]
+mod autostart {
+    pub const RUN_VALUE: &str = "StatusifyDesktop";
+}
 mod datadir;
+mod platform;
 
 use engine::Engine;
 use features::{Ctx, Feature};
@@ -66,6 +72,11 @@ pub fn running_app_id() -> Option<String> {
 
 /// (Re)start the Discord connection with `id`, dropping any previous one.
 pub fn start_discord(engine: &Arc<Engine>, id: &str) {
+    if platform::rpc_disabled() {
+        log(platform::RPC_DISABLED_NOTE);
+        engine.update(|s| s.note = platform::RPC_DISABLED_NOTE.into());
+        return;
+    }
     let mut slot = DISCORD.lock().unwrap();
     if let Some((_, old)) = slot.take() {
         for h in old {
@@ -150,6 +161,12 @@ pub fn run() {
     // The taskbar identity must be set before the first window exists.
     let context = tauri::generate_context!();
     app_icon::set_app_user_model_id(&context.config().identifier);
+    let mut autostart = tauri_plugin_autostart::Builder::new().app_name(autostart::RUN_VALUE);
+    if platform::rpc_disabled() {
+        // Autostart launches the binary directly, bypassing our shell launcher.
+        autostart = autostart.arg("--disable-rpc");
+        log(platform::RPC_DISABLED_NOTE);
+    }
 
     tauri::Builder::default()
         // Shell plugins (single-instance first: a second launch only focuses the first).
@@ -157,7 +174,7 @@ pub fn run() {
         .plugin(app_icon::plugin())
         .on_window_event(app_icon::on_window_event)
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
-        .plugin(tauri_plugin_autostart::Builder::new().app_name(autostart::RUN_VALUE).build())
+        .plugin(autostart.build())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .setup(move |app| {
@@ -197,7 +214,7 @@ pub fn run() {
 
             match std::env::var("DISCORD_APP_ID").ok().filter(|s| !s.trim().is_empty()) {
                 Some(id) => start_discord(&engine, id.trim()),
-                None => engine.update(|s| s.note = NO_APP_ID_NOTE.into()),
+                None => engine.update(|s| s.note = if platform::rpc_disabled() { platform::RPC_DISABLED_NOTE } else { NO_APP_ID_NOTE }.into()),
             }
 
             // The shell starts first and on its own task: it shows the window and
