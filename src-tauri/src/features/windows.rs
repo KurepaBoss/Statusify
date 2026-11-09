@@ -133,6 +133,13 @@ struct Inner {
     /// Word timing per track from the raw bridge messages (newest last).
     timing: Mutex<VecDeque<(String, Vec<Value>)>>,
     timing_rev: AtomicU64,
+    /// Per window: it is a layer-shell surface (Wayland, see layer.rs).
+    layered: [AtomicBool; 2],
+    /// Where a layer surface is (w, h, x, y in desktop px). Wayland never
+    /// tells a client where its surface is, so this is the only record.
+    geom: [Mutex<Option<(i32, i32, i32, i32)>>; 2],
+    /// The page is dragging a layer surface (it fills its output meanwhile).
+    dragging: [AtomicBool; 2],
 }
 
 #[derive(Default)]
@@ -162,6 +169,16 @@ impl Inner {
 /// Work area + DPI of the monitor at physical (x, y); Win32 first, Tauri's
 /// monitor list (full rect, no taskbar subtraction) as the fallback.
 fn monitor(ctx: &C, x: i32, y: i32, primary: bool) -> win_mon::MonitorInfo {
+    #[cfg(target_os = "linux")]
+    if crate::platform::layer_shell() {
+        // Logical px throughout (dpi 96): see layer.rs.
+        let outs = crate::layer::outputs(&ctx.app);
+        let at = if primary { main_output(ctx, &outs) } else { crate::layer::output_at(&outs, x, y) };
+        return match at {
+            Some(i) => win_mon::MonitorInfo { work: outs[i].work(), dpi: 96, found: primary || outs[i].contains(x, y) },
+            None => win_mon::MonitorInfo { work: (0, 0, 1920, 1040), dpi: 96, found: false },
+        };
+    }
     if let Some(m) = win_mon::monitor_at(x, y, primary) {
         return m;
     }
@@ -184,6 +201,45 @@ fn monitor(ctx: &C, x: i32, y: i32, primary: bool) -> win_mon::MonitorInfo {
     }
 }
 
+/// The output new windows open on: the one the main window is on, else the first.
+#[cfg(target_os = "linux")]
+fn main_output(ctx: &C, outs: &[crate::layer::Output]) -> Option<usize> {
+    if outs.is_empty() {
+        return None;
+    }
+    let on = win(ctx, "main").and_then(|w| crate::layer::output_of(&ctx.app, &w));
+    Some(on.filter(|i| *i < outs.len()).unwrap_or(0))
+}
+
+/// Is window `i` (0 mini, 1 overlay) a layer-shell surface?
+fn layered(inner: &Inner, i: usize) -> bool {
+    inner.layered[i].load(Ordering::SeqCst)
+}
+
+/// Turn a freshly built, still hidden window into a layer surface where the
+/// session calls for it. Elsewhere, and if the compositor refuses, it stays
+/// an ordinary always-on-top window.
+fn layer_init(ctx: &C, inner: &I, w: &WebviewWindow, i: usize) {
+    #[cfg(target_os = "linux")]
+    {
+        let on = crate::platform::layer_shell() && crate::layer::init(&ctx.app, w, ["statusify-mini", "statusify-overlay"][i]);
+        inner.layered[i].store(on, Ordering::SeqCst);
+        *inner.geom[i].lock().unwrap() = None;
+        inner.dragging[i].store(false, Ordering::SeqCst);
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = (ctx, inner, w, i);
+}
+
+/// (w, h, x, y) of window `i`: the record for a layer surface, else what the
+/// window system says.
+fn geometry(inner: &Inner, w: &WebviewWindow, i: usize) -> Option<(i32, i32, i32, i32)> {
+    if layered(inner, i) {
+        return *inner.geom[i].lock().unwrap();
+    }
+    physical_geometry(w)
+}
+
 fn win(ctx: &C, label: &str) -> Option<WebviewWindow> {
     ctx.app.get_webview_window(label)
 }
@@ -201,6 +257,22 @@ fn physical_geometry(w: &WebviewWindow) -> Option<(i32, i32, i32, i32)> {
 /// rescaled by WM_DPICHANGED, which would rescale an already-set size again.
 /// The position is set once more afterwards in case the DPI change nudged it.
 fn place(inner: &I, w: &WebviewWindow, i: usize, size: Option<(i32, i32)>, pos: (i32, i32)) {
+    #[cfg(target_os = "linux")]
+    if layered(inner, i) {
+        let known = *inner.geom[i].lock().unwrap();
+        let (gw, gh) = size.or(known.map(|g| (g.0, g.1))).unwrap_or((1, 1));
+        *inner.geom[i].lock().unwrap() = Some((gw, gh, pos.0, pos.1));
+        // Mid-drag the surface fills its output; the drop places it.
+        if inner.dragging[i].load(Ordering::SeqCst) {
+            return;
+        }
+        let app = w.app_handle();
+        let outs = crate::layer::outputs(app);
+        if let Some(o) = crate::layer::output_at(&outs, pos.0 + gw / 2, pos.1 + gh / 2) {
+            crate::layer::place(app, w, o, (pos.0 - outs[o].x, pos.1 - outs[o].y), size);
+        }
+        return;
+    }
     inner.mark_own_move(i);
     let _ = w.set_position(PhysicalPosition::new(pos.0, pos.1));
     if let Some((sw, sh)) = size {
@@ -227,6 +299,19 @@ fn hwnd_of(_w: &WebviewWindow) -> Option<isize> {
 fn mini_region(w: &WebviewWindow, pw: i32, ph: i32) {
     if let Some(h) = hwnd_of(w) {
         win_mon::round_region(h, pw, ph);
+    }
+}
+
+/// Clicks pass through the window (the locked overlay) or land on it.
+fn click_through(ctx: &C, w: &WebviewWindow, through: bool) {
+    #[cfg(target_os = "linux")]
+    {
+        crate::layer::set_click_through(&ctx.app, w, through);
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = ctx;
+        let _ = w.set_ignore_cursor_events(through);
     }
 }
 
@@ -270,6 +355,8 @@ fn offsets_json(c: &Config) -> Value {
 fn extras_json(p: &Prefs, mini: bool, overlay: bool, metrics: Option<&OverlayMetrics>, offsets: Value, timing_rev: u64) -> Value {
     let fallback = overlay_metrics(p.overlay_size, 96, 1920, p.overlay_next);
     json!({
+        // The page drags a layer surface itself (win_common.ts layerDrag).
+        "layer": crate::platform::layer_shell(),
         "mini": mini,
         "overlay": overlay,
         "overlay_locked": p.overlay_locked,
@@ -345,6 +432,7 @@ fn mini_open(ctx: &C, inner: &I) -> Result<(), String> {
         .visible(false)
         .build()
         .map_err(|e| format!("mini window: {e}"))?;
+    layer_init(ctx, inner, &window, 0);
     place(inner, &window, 0, Some((w, h)), (x, y));
     watch(ctx, inner, &window, 0);
     inner.open[0].store(true, Ordering::SeqCst);
@@ -356,9 +444,9 @@ fn mini_open(ctx: &C, inner: &I) -> Result<(), String> {
     Ok(())
 }
 
-fn mini_save_pos(ctx: &C) {
+fn mini_save_pos(ctx: &C, inner: &Inner) {
     if let Some(w) = win(ctx, MINI) {
-        if let Some((gw, gh, x, y)) = physical_geometry(&w) {
+        if let Some((gw, gh, x, y)) = geometry(inner, &w, 0) {
             ctx.config.set("window", "mini_geometry", &format_geometry(gw, gh, x, y));
         }
     }
@@ -369,7 +457,7 @@ fn mini_close(ctx: &C, inner: &I) {
     if !inner.open[0].swap(false, Ordering::SeqCst) {
         return; // not open, or already closing (the window outlives destroy() briefly)
     }
-    mini_save_pos(ctx);
+    mini_save_pos(ctx, inner);
     inner.glide_gen.fetch_add(1, Ordering::SeqCst);
     if let Some(w) = win(ctx, MINI) {
         let _ = w.destroy();
@@ -382,19 +470,19 @@ fn mini_close(ctx: &C, inner: &I) {
 /// After a drag: glide to the magnetic edge / corner of the monitor it is on.
 fn mini_settle(ctx: &C, inner: &I) {
     let Some(w) = win(ctx, MINI) else { return };
-    let Some((gw, gh, x, y)) = physical_geometry(&w) else { return };
+    let Some((gw, gh, x, y)) = geometry(inner, &w, 0) else { return };
     let mi = monitor(ctx, x + gw / 2, y + gh / 2, false);
     let (tx, ty) = snap_position(x, y, gw, gh, mi.work, SNAP_THRESHOLD, SNAP_MARGIN);
     // The native drag swallowed the page's pointerup: tell it the gesture is
     // over and whether the pointer is still on the pill (Python: _mini_leave).
     mini_drag_end(&w);
     if (tx, ty) == (x, y) {
-        mini_save_pos(ctx);
+        mini_save_pos(ctx, inner);
         return;
     }
     if !read_prefs(&ctx.config).animations {
         place(inner, &w, 0, None, (tx, ty));
-        mini_save_pos(ctx);
+        mini_save_pos(ctx, inner);
         mini_drag_end(&w);
         return;
     }
@@ -416,7 +504,7 @@ fn mini_settle(ctx: &C, inner: &I) {
         }
         std::thread::sleep(Duration::from_millis(16));
     }
-    mini_save_pos(ctx);
+    mini_save_pos(ctx, inner);
     mini_drag_end(&w); // the glide may have carried the pill out from under the pointer
 }
 
@@ -432,9 +520,16 @@ fn mini_drag_end(w: &WebviewWindow) {
     let _ = w.emit_to(MINI, "mini-drag-end", json!({ "inside": pointer_inside(w) }));
 }
 
-fn mini_menu(ctx: &C) -> Result<(), String> {
+fn mini_menu(ctx: &C, inner: &I) -> Result<(), String> {
     let w = win(ctx, MINI).ok_or("mini player is not open")?;
     let app = ctx.app.clone();
+    #[cfg(target_os = "linux")]
+    let many_screens = layered(inner, 0) && crate::layer::outputs(&ctx.app).len() > 1;
+    #[cfg(not(target_os = "linux"))]
+    let many_screens = {
+        let _ = inner;
+        false
+    };
     ctx.app
         .run_on_main_thread(move || {
             let build = || -> tauri::Result<Menu<tauri::Wry>> {
@@ -442,6 +537,11 @@ fn mini_menu(ctx: &C) -> Result<(), String> {
                 let (play, prev, next) = (item("toggle", "Play/Pause")?, item("prev", "Previous")?, item("next", "Next")?);
                 let (open, close) = (item("open", "Open Statusify")?, item("close", "Close mini player")?);
                 let sep = PredefinedMenuItem::separator(&app)?;
+                if many_screens {
+                    // A layer surface cannot be dragged off its screen.
+                    let screen = item("screen", "Move to the next screen")?;
+                    return Menu::with_items(&app, &[&play, &prev, &next, &sep, &screen, &open, &close]);
+                }
                 Menu::with_items(&app, &[&play, &prev, &next, &sep, &open, &close])
             };
             match build() {
@@ -491,12 +591,17 @@ fn overlay_open(ctx: &C, inner: &I) -> Result<(), String> {
         .visible(false)
         .build()
         .map_err(|e| format!("overlay window: {e}"))?;
+    layer_init(ctx, inner, &window, 1);
     watch(ctx, inner, &window, 1);
     inner.open[1].store(true, Ordering::SeqCst);
     overlay_load_anchor(ctx, inner);
     overlay_relayout_locked(ctx, inner, &window);
-    let _ = window.set_ignore_cursor_events(read_prefs(&ctx.config).overlay_locked);
+    #[cfg(not(target_os = "linux"))]
+    click_through(ctx, &window, read_prefs(&ctx.config).overlay_locked);
     let _ = window.show();
+    // GTK can only shape the input of a window that is on screen.
+    #[cfg(target_os = "linux")]
+    click_through(ctx, &window, read_prefs(&ctx.config).overlay_locked);
     inner.ov_shown.store(true, Ordering::SeqCst);
     tidy_style(&window);
     raise_overlay(&window);
@@ -611,12 +716,109 @@ fn overlay_relayout_locked(ctx: &C, inner: &I, w: &WebviewWindow) {
 fn overlay_dropped(ctx: &C, inner: &I) {
     let g = inner.op.lock().unwrap();
     let Some(w) = win(ctx, OVERLAY) else { return };
-    let Some((gw, gh, x, y)) = physical_geometry(&w) else { return };
+    let Some((gw, gh, x, y)) = geometry(inner, &w, 1) else { return };
     let mi = monitor(ctx, x + gw / 2, y + gh / 2, false);
     inner.ov.lock().unwrap().anchor = Some(anchor_for(x, y, gw, gh, Some(mi.work)));
     overlay_relayout_locked(ctx, inner, &w);
     drop(g);
     push_extras(ctx, inner);
+}
+
+// ── Layer surfaces: dragging and changing screen ─────────────────────
+//
+// Nothing can drag a layer surface for the page (there is no interactive
+// move for them), and moving it under the pointer one margin at a time
+// stutters: every step is a round trip through the compositor. So for the
+// length of a drag the surface is stretched over its whole output and the
+// page moves its content inside it; on the drop the surface shrinks back
+// around where the content ended up.
+
+fn window_index(args: &Value) -> Result<usize, String> {
+    match args.get("label").and_then(|v| v.as_str()) {
+        Some(MINI) => Ok(0),
+        Some(OVERLAY) => Ok(1),
+        _ => Err("label: \"mini\" or \"overlay\" required".into()),
+    }
+}
+
+/// The output a layer surface is on and its geometry, or why not.
+#[cfg(target_os = "linux")]
+fn layer_spot(ctx: &C, inner: &I, i: usize) -> Result<(WebviewWindow, crate::layer::Output, Vec<crate::layer::Output>, usize, (i32, i32, i32, i32)), String> {
+    if !layered(inner, i) {
+        return Err("not a layer surface".into());
+    }
+    let w = win(ctx, [MINI, OVERLAY][i]).ok_or("the window is not open")?;
+    let g = geometry(inner, &w, i).ok_or("the window has no position yet")?;
+    let outs = crate::layer::outputs(&ctx.app);
+    let o = crate::layer::output_at(&outs, g.2 + g.0 / 2, g.3 + g.1 / 2).ok_or("no screen")?;
+    Ok((w, outs[o], outs, o, g))
+}
+
+/// The page starts dragging: {x, y, w, h} of the surface within its output
+/// and the output's size {mw, mh}, all in CSS px.
+#[cfg(target_os = "linux")]
+fn drag_begin(ctx: &C, inner: &I, i: usize) -> Result<Value, String> {
+    let _g = inner.op.lock().unwrap();
+    let (w, o, _, _, (gw, gh, x, y)) = layer_spot(ctx, inner, i)?;
+    if i == 0 {
+        inner.glide_gen.fetch_add(1, Ordering::SeqCst); // a snap glide in progress stops
+    }
+    inner.dragging[i].store(true, Ordering::SeqCst);
+    crate::layer::fill_output(&ctx.app, &w);
+    Ok(json!({"x": x - o.x, "y": y - o.y, "w": gw, "h": gh, "mw": o.w, "mh": o.h}))
+}
+
+/// The drop, at (x, y) within the output: shrink the surface back around it,
+/// then settle as after any drag (the mini player snaps, the overlay re-fits).
+#[cfg(target_os = "linux")]
+fn drag_end(ctx: &C, inner: &I, i: usize, x: i32, y: i32) -> Result<(), String> {
+    {
+        let _g = inner.op.lock().unwrap();
+        let (w, o, _, _, (gw, gh, _, _)) = layer_spot(ctx, inner, i)?;
+        let (x, y) = (x.clamp(0, (o.w - gw).max(0)), y.clamp(0, (o.h - gh).max(0)));
+        inner.dragging[i].store(false, Ordering::SeqCst);
+        place(inner, &w, i, Some((gw, gh)), (o.x + x, o.y + y));
+    }
+    let (ctx, inner) = (ctx.clone(), inner.clone());
+    std::thread::spawn(move || {
+        // Let the shrunken surface reach the screen before it starts to glide.
+        std::thread::sleep(Duration::from_millis(60));
+        if i == 0 {
+            mini_settle(&ctx, &inner);
+        } else {
+            overlay_dropped(&ctx, &inner);
+        }
+    });
+    Ok(())
+}
+
+/// Move a layer surface to the next screen, to the same spot on it (a drag
+/// cannot leave the output the surface is on).
+#[cfg(target_os = "linux")]
+fn next_output(ctx: &C, inner: &I, i: usize) -> Result<(), String> {
+    {
+        let _g = inner.op.lock().unwrap();
+        let (w, o, outs, at, (gw, gh, x, y)) = layer_spot(ctx, inner, i)?;
+        if outs.len() < 2 {
+            return Ok(());
+        }
+        let n = outs[(at + 1) % outs.len()];
+        // The same place in proportion, so an edge stays an edge on a screen of another size.
+        let fx = (x - o.x) as f64 / (o.w - gw).max(1) as f64;
+        let fy = (y - o.y) as f64 / (o.h - gh).max(1) as f64;
+        let nx = n.x + (fx.clamp(0.0, 1.0) * (n.w - gw).max(0) as f64).round() as i32;
+        let ny = n.y + (fy.clamp(0.0, 1.0) * (n.h - gh).max(0) as f64).round() as i32;
+        if i == 0 {
+            inner.glide_gen.fetch_add(1, Ordering::SeqCst);
+        }
+        place(inner, &w, i, Some((gw, gh)), (nx, ny));
+    }
+    if i == 0 {
+        mini_save_pos(ctx, inner);
+    } else {
+        overlay_dropped(ctx, inner);
+    }
+    Ok(())
 }
 
 // ── Drag tracking (both windows) ─────────────────────────────────────
@@ -648,7 +850,9 @@ fn watch(ctx: &C, inner: &I, w: &WebviewWindow, i: usize) {
 /// event, so the drop is the moment they stop and the mouse button is up.
 /// One waiter thread per drag.
 fn note_moved(ctx: &C, inner: &I, i: usize) {
-    if inner.own_move_recent(i) {
+    // A layer surface is moved by the page (drag_begin / drag_end), never by
+    // the window system; whatever Moved events it gets mean nothing.
+    if inner.own_move_recent(i) || layered(inner, i) {
         return;
     }
     if i == 0 {
@@ -705,7 +909,7 @@ fn sync(ctx: &C, inner: &I) {
                     if applied.map(|a| (a.0, a.1)) != Some((now.0, now.1)) {
                         overlay_relayout_locked(ctx, inner, &w);
                     }
-                    let _ = w.set_ignore_cursor_events(p.overlay_locked);
+                    click_through(ctx, &w, p.overlay_locked);
                     tidy_style(&w);
                     inner.ov.lock().unwrap().applied = Some(now);
                 }
@@ -833,6 +1037,15 @@ impl Feature for Windows {
                         }
                     }
                     "open" => show_main(&c),
+                    #[cfg(target_os = "linux")]
+                    "screen" => {
+                        let (c, i) = (c.clone(), i.clone());
+                        std::thread::spawn(move || {
+                            if let Err(e) = next_output(&c, &i, 0) {
+                                crate::log(&format!("Mini player: {e}"));
+                            }
+                        });
+                    }
                     "close" => {
                         let (c, i) = (c.clone(), i.clone());
                         std::thread::spawn(move || mini_close(&c, &i));
@@ -906,7 +1119,7 @@ impl Feature for Windows {
                 mini_close(ctx, inner);
                 ok
             }
-            "mini_menu" => mini_menu(ctx).map(|_| json!(true)),
+            "mini_menu" => mini_menu(ctx, inner).map(|_| json!(true)),
             // The pill was pressed: a snap glide in progress stops (Python: _mini_press).
             "mini_press" => {
                 inner.glide_gen.fetch_add(1, Ordering::SeqCst);
@@ -933,6 +1146,8 @@ impl Feature for Windows {
                     if let Some(w) = win(ctx, OVERLAY) {
                         if show {
                             let _ = w.show();
+                            #[cfg(target_os = "linux")]
+                            click_through(ctx, &w, read_prefs(&ctx.config).overlay_locked);
                             tidy_style(&w);
                             raise_overlay(&w);
                         } else {
@@ -944,6 +1159,19 @@ impl Feature for Windows {
             }
             "show_main" => {
                 show_main(ctx);
+                ok
+            }
+            #[cfg(target_os = "linux")]
+            "drag_begin" => drag_begin(ctx, inner, window_index(&args)?),
+            #[cfg(target_os = "linux")]
+            "drag_end" => {
+                let (x, y) = (arg_i64(&args, "x").ok_or("x: number required")?, arg_i64(&args, "y").ok_or("y: number required")?);
+                drag_end(ctx, inner, window_index(&args)?, x as i32, y as i32)?;
+                ok
+            }
+            #[cfg(target_os = "linux")]
+            "next_output" => {
+                next_output(ctx, inner, window_index(&args)?)?;
                 ok
             }
             "toggle_overlay" => {

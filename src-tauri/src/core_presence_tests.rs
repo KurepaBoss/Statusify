@@ -1172,3 +1172,59 @@ fn random_pausing_skipping_seeking_hangups_and_switching_never_break_the_budget_
         stress_run(seed);
     }
 }
+
+// ── Status templates ─────────────────────────────────────────────────
+
+#[test]
+fn templates_fill_in_the_song_and_the_lyric() {
+    let v = TemplateVars { title: "GODS", artist: "Lil Peep", album: "X", lyric: "I'm a god" };
+    assert_eq!(render_template(DEFAULT_DETAILS_TEMPLATE, &v), "GODS — Lil Peep");
+    assert_eq!(render_template("♪ {lyric} · {artist} ({album})", &v), "♪ I'm a god · Lil Peep (X)");
+    // Unknown words and stray braces are kept as typed.
+    assert_eq!(render_template("{nope} {title} {", &v), "{nope} GODS {");
+    assert_eq!(render_template("{{title}}", &v), "{GODS}");
+    // One pass: a value that looks like a placeholder is not filled again.
+    let odd = TemplateVars { title: "{lyric}", artist: "A", album: "", lyric: "words" };
+    assert_eq!(render_template("{title} / {lyric}", &odd), "{lyric} / words");
+}
+
+#[test]
+fn the_default_templates_build_the_status_they_always_did() {
+    let s = snap("spotify:track:abc", sheet(&[(0, "a")]), 60_000);
+    let plain = build_activity(&s, &["first line".to_string()], false, &Settings::default(), BASE_MS);
+    assert_eq!(plain["details"], "GODS — Lil Peep");
+    assert_eq!(plain["state"], "first line");
+    let empty = build_activity(&s, &[], false, &Settings::default(), BASE_MS);
+    assert_eq!(empty["state"], "— ");
+}
+
+#[test]
+fn a_template_decorates_the_lyric_line_and_keeps_within_discords_limit() {
+    let s = snap("spotify:track:abc", sheet(&[(0, "a")]), 60_000);
+    let set = Settings { state_template: "♪ {lyric} · {artist}".into(), ..Default::default() };
+    let a = build_activity(&s, &["first line".to_string()], false, &set, BASE_MS);
+    assert_eq!(a["state"], "♪ first line · Lil Peep");
+    // A long lyric loses its end, not the part of the template after it.
+    let long = "la ".repeat(100);
+    let a = build_activity(&s, &[long.trim().to_string()], false, &set, BASE_MS);
+    let state = a["state"].as_str().unwrap();
+    assert!(state.chars().count() <= MAX_STATE, "{}", state.chars().count());
+    assert!(state.starts_with("♪ la la") && state.ends_with("· Lil Peep"), "{state}");
+    assert_eq!(state_room("♪ {lyric} · {artist}", "GODS", "Lil Peep", "X"), MAX_STATE - "♪  · Lil Peep".chars().count());
+    assert_eq!(state_room("{title}", "GODS", "Lil Peep", "X"), MAX_STATE, "no lyric in it: nothing to make room for");
+}
+
+#[test]
+fn a_template_that_comes_out_empty_falls_back() {
+    let s = snap("spotify:track:abc", sheet(&[(0, "a")]), 60_000);
+    // The lyric on the first line, the song on the second.
+    let swapped = Settings { details_template: "{lyric}".into(), state_template: "{title} — {artist}".into(), ..Default::default() };
+    let sung = build_activity(&s, &["first line".to_string()], false, &swapped, BASE_MS);
+    assert_eq!((sung["details"].as_str(), sung["state"].as_str()), (Some("first line"), Some("GODS — Lil Peep")));
+    let between = build_activity(&s, &[], false, &swapped, BASE_MS);
+    assert_eq!(between["details"], "GODS — Lil Peep", "Discord refuses an empty first line");
+    // Quotes around nothing are not a status.
+    let quoted = Settings { state_template: "“{lyric}”".into(), ..Default::default() };
+    assert_eq!(build_activity(&s, &[], false, &quoted, BASE_MS)["state"], "— ");
+    assert_eq!(build_activity(&s, &["hi there".to_string()], false, &quoted, BASE_MS)["state"], "“hi there”");
+}

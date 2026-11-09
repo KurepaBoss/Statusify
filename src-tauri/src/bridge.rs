@@ -65,33 +65,47 @@ struct Slot {
 
 /// Sends to whichever bridge is connected (nothing when none is). The
 /// connections that have spoken, oldest first; the last one is the bridge.
+/// While no bridge is connected, a stand-in (the MPRIS source on Linux) may
+/// take the player commands instead.
 #[derive(Clone, Default)]
-pub struct Outbox(Arc<Mutex<Vec<Slot>>>);
+pub struct Outbox {
+    slots: Arc<Mutex<Vec<Slot>>>,
+    stand_in: Arc<Mutex<Option<mpsc::UnboundedSender<Value>>>>,
+}
 
 impl Outbox {
     pub fn send(&self, v: Value) -> bool {
-        self.0.lock().unwrap().last().is_some_and(|s| s.tx.send(v).is_ok())
+        if let Some(s) = self.slots.lock().unwrap().last() {
+            return s.tx.send(v).is_ok();
+        }
+        self.stand_in.lock().unwrap().as_ref().is_some_and(|tx| tx.send(v).is_ok())
+    }
+
+    /// Who takes the commands while no bridge is connected (None: nobody).
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    pub fn set_stand_in(&self, tx: Option<mpsc::UnboundedSender<Value>>) {
+        *self.stand_in.lock().unwrap() = tx;
     }
 
     fn connected(&self) -> bool {
-        !self.0.lock().unwrap().is_empty()
+        !self.slots.lock().unwrap().is_empty()
     }
 
     /// Make connection `id` the bridge; how many connections there are now.
     fn install(&self, id: u64, tx: mpsc::UnboundedSender<Value>) -> usize {
-        let mut g = self.0.lock().unwrap();
+        let mut g = self.slots.lock().unwrap();
         g.push(Slot { id, tx });
         g.len()
     }
 
     fn is_current(&self, id: u64) -> bool {
-        self.0.lock().unwrap().last().is_some_and(|s| s.id == id)
+        self.slots.lock().unwrap().last().is_some_and(|s| s.id == id)
     }
 
     /// Forget connection `id`. If it was the bridge the next newest one takes
     /// over and is asked for the state. True when no connection is left.
     fn release(&self, id: u64) -> bool {
-        let mut g = self.0.lock().unwrap();
+        let mut g = self.slots.lock().unwrap();
         let was_current = g.last().is_some_and(|s| s.id == id);
         g.retain(|s| s.id != id);
         if was_current {

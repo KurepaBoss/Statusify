@@ -1,11 +1,11 @@
 <div align="center">
   <img src="docs/logo.png" width="128" alt="The Statusify logo" />
-  <h1>Statusify v3.0.0</h1>
-  <p><strong>Synced Spotify lyrics on your Discord status. Free and open source, for Windows, with beta Linux support.</strong></p>
+  <h1>Statusify v3.1.0</h1>
+  <p><strong>Synced Spotify lyrics on your Discord status. Free and open source, for Windows and Linux.</strong></p>
 
-  ![Statusify v3.0.0](https://img.shields.io/badge/Statusify-v3.0.0-brightgreen?style=for-the-badge)
+  ![Statusify v3.1.0](https://img.shields.io/badge/Statusify-v3.1.0-brightgreen?style=for-the-badge)
   ![Platform: Windows 10/11](https://img.shields.io/badge/Platform-Windows%2010%2F11-0078d6?style=for-the-badge)
-  ![Linux: beta](https://img.shields.io/badge/Linux-beta-fcc624?style=for-the-badge&logo=linux&logoColor=black)
+  ![Platform: Linux](https://img.shields.io/badge/Platform-Linux-fcc624?style=for-the-badge&logo=linux&logoColor=black)
   ![License: MIT](https://img.shields.io/badge/License-MIT-yellow?style=for-the-badge)
   [![Tests](https://github.com/KurepaBoss/Statusify/actions/workflows/tests.yml/badge.svg)](https://github.com/KurepaBoss/Statusify/actions/workflows/tests.yml)
 
@@ -21,7 +21,7 @@
 
 ## 🌟 Overview
 
-> 🐧 **Linux support is now in beta.** Statusify runs on Linux with the native Spotify client and Spicetify; it has been tested on Arch Linux with Hyprland. There is no packaged release yet: you build and install it from source. See [Linux installation](docs/linux.md) for the steps and the known limitations.
+> 🐧 **Statusify runs on Linux.** There are an AppImage, a `.deb` and an `.rpm` with every release, the mini player and the lyrics overlay are proper Wayland layer surfaces where the compositor has them, and it works without Spicetify too (reading the player over MPRIS). See [Linux](#-linux) below and the [Linux guide](docs/linux.md).
 
 **Statusify** shows what you're listening to on Spotify as your Discord status, with the lyric being sung right now, and gives you a lyrics window, a listening history and a few stats on the desktop.
 
@@ -31,24 +31,21 @@ Version 3 is a rewrite in Rust and [Tauri](https://tauri.app). It replaces the P
 
 ---
 
-## 🆕 What's New in v3.0.0
+## 🆕 What's New in v3.1.0
 
-**Rewritten in Rust and Tauri.** The Python app is retired and stays on the [python-legacy branch](https://github.com/KurepaBoss/Statusify/tree/python-legacy). The window now runs on the system's WebView2 with GPU-composited animation instead of a canvas redrawn in software, so the interface is much faster and the whole app is roughly 10-12 MB.
+**Linux is supported, with packages.** Every release now carries an AppImage, a `.deb` and an `.rpm` beside the Windows installer, all listed in `SHA256SUMS.txt`. The AppImage updates itself from Settings, the way the Windows install does; a package is updated by your package manager. It has been tested on Arch Linux with Hyprland; reports from other desktops are welcome in [Issues](https://github.com/KurepaBoss/Statusify/issues). The [Linux guide](https://github.com/KurepaBoss/Statusify/blob/main/docs/linux.md) has the details.
 
-**A faster, steadier Spotify to Discord bridge.** The chain from Statusify hearing about a change to the update reaching Discord was timed on the development PC, with a stand-in for Spotify and one for Discord's pipe, so Discord's own delay is not in these numbers. They compare against the first build of version 3; the Python app was not measured. Median times unless noted:
+**Wayland, done properly.** On compositors with the layer-shell protocol (Hyprland, where this was tested, and by the same protocol Sway and other wlroots compositors, KDE Plasma and COSMIC) the mini player and the lyrics overlay are layer surfaces: they stay above other windows, fullscreen ones included, go where you put them, let clicks through when locked, and need no window rules. On GNOME, which has no layer-shell, and in X11 sessions Statusify runs as an X11 app as before. No Wayland application can grab a global key, so every hotkey is also a command to bind in your compositor: `statusify --toggle-status`, `--next`, `--previous`, `--play-pause`, `--skip-instrumental`, `--toggle-overlay`, `--toggle-overlay-lock`, `--toggle-mini`, `--show` (see `statusify --help`).
 
-- **Changes in Statusify itself, nothing else needed.** The first status update after a song change arrives 0.45 s later when the lyrics were fetched ahead (it was 1.57 s) and 0.87 s later when they arrive 0.8 s after the change (it was 1.59 s). When the lyrics are not known or arrive late, the first update still takes about 1.6 s, as before. Resuming after a pause longer than 1.5 s puts the status back in 0.38 s (it was 1.57 s). Scrubbing the seek bar (10 seeks in 2.5 s) sends 2 updates instead of 5 and shows the right lyric 0.6 s after the last seek, where it took 15.7 s. After Discord's pipe closes for 0.3 s the status is back in 1.2 s (it was 6.6 s), and a program that holds a connection to Statusify's port without speaking no longer blocks Spotify's bridge.
-- **Discord's limit holds under abuse.** Discord accepts 5 updates per 20 s. Statusify now counts every one of them, clearing the status included, and keeps the count across Discord reconnects. In one-minute tests of mashing pause and resume (every 0.3 to 3 s), of a Discord that hangs up right after connecting and of a Spotify connection that drops every 0.3 to 6 s, it never sent more than 5 in any 20 s; in the pause and resume tests the status was also never blank while music played. A pause or a dropped connection shorter than 1.5 s now leaves your status alone instead of clearing it and putting it back.
-- **It costs something.** A pause now takes the status down after about 1.6 s instead of at once, because a quick pause and resume should not spend updates. On songs with a lyric line every 4 s or faster, which is most songs with vocals and uses up all of Discord's updates, it takes 5 to 8 s (about 15 s at worst) until a slot is free. Turning the status off (`Ctrl+Alt+S`, or the Discord pill on the Lyrics page) and clearing it when a blacklisted song starts now wait for a free update as well. That costs nothing when a slot is free; if all five were just used, as on a fast song, the old status can stay up on Discord for up to about 20 s.
-- **These parts need the updated Spicetify bridge, `lyrics-bridge.js` 2.2.x.** Statusify offers it, and Settings, under Spotify lyrics, has Set up… to apply it; that restarts Spotify once. With it, a song change, pause or resume reaches Statusify in about 1 ms instead of about 250 ms (95 % of them within 10 ms instead of 460 ms). A song change with lyrics ready reaches Discord in 0.46 s instead of 1.85 s, counted from Spotify's own event. When Spotify's lyrics request hangs, it is given up after 5 s instead of about a minute. The old bridge keeps working but gets none of these three, and how the first two bullets behave alongside the old bridge was not measured.
+**Works without Spicetify (Linux).** While the Spicetify bridge is not connected, Statusify reads the song, position and play state from the player itself over MPRIS and gets lyrics from its cache and LRCLIB, so a Spotify update that breaks Spicetify no longer takes your status down. Play, pause, skip, seek, shuffle, repeat and volume go to the player. Spotify's own lyrics, the queue and the like button still need the bridge, which takes over again the moment it connects. Under **Settings → Spotify lyrics → Without Spicetify** you can also let it follow any music player, or turn it off. Browsers are never read.
 
-The measurements and how to repeat them are in `tests/bench` in the repository.
+**Status text is yours to lay out.** **Settings → Discord → Status text** has ready-made layouts (a note before the lyric, the lyric in quotes, the artist first, the lyric on the first line) and two fields to write your own with `{title}`, `{artist}`, `{album}` and `{lyric}`, with a preview of the result. The lyric is shortened to fit Discord's 128 characters, not the rest of your layout.
 
-**A real installer.** `Statusify-Setup.exe` installs for your user only, with no administrator prompt. Every release also lists a SHA-256 checksum for it.
+**A new logo.** Two quotation marks, the first one already sung.
 
-**Python version 2.x is kept.** It lives on the [python-legacy branch](https://github.com/KurepaBoss/Statusify/tree/python-legacy), and its releases and tags (v1.x and v2.x) stay on the [Releases page](https://github.com/KurepaBoss/Statusify/releases). Your history, settings and lyric cache can come with you. Nothing is moved automatically: copy four files before you uninstall the old version (see [Migrating from the Python version](https://github.com/KurepaBoss/Statusify#-migrating-from-the-python-version)).
+**Fixed on Linux:** an install started at login no longer skipped the display setup the launcher did (the choice is now made inside the app); *Set up…* opens the terminal you have instead of assuming kitty; *Copy image* (a lyric card, the Wrapped card) puts the image on the clipboard; *Start at login* is called that; a process list no longer leaks into the terminal Statusify was started from.
 
-Notes for v2.2.0 and earlier are on the [Releases page](https://github.com/KurepaBoss/Statusify/releases).
+Notes for v3.0.0 and earlier are on the [Releases page](https://github.com/KurepaBoss/Statusify/releases).
 
 ---
 
@@ -61,6 +58,7 @@ Notes for v2.2.0 and earlier are on the [Releases page](https://github.com/Kurep
 - 📚 **Three lyric sources**, tried in order: the Spicy Lyrics API, then Spotify's own lyrics, then [LRCLIB](https://lrclib.net). LRCLIB starts two and a half seconds into a song that still has no lyrics, so a slow source never leaves you without. Lyrics you've heard before load instantly from a local cache, and lyrics you pick by hand are pinned to the song.
 - ⏱️ **Timing offsets.** A global delay and a per-song offset (up to 5 seconds either way) for songs whose lyrics run early or late.
 - 🚫 **Blacklist.** Songs whose artist or title contains one of your terms never reach Discord.
+- ✏️ **Status templates.** Choose what the two lines of your status say, from ready-made layouts or your own with `{title}`, `{artist}`, `{album}` and `{lyric}`.
 - 🎭 **App profiles.** Save several Discord Application IDs and switch between them without a restart.
 
 **The app**
@@ -77,7 +75,7 @@ Notes for v2.2.0 and earlier are on the [Releases page](https://github.com/Kurep
 - ⌨️ **Global hotkeys** (rebindable) and in-window shortcuts; see [Keyboard](#keyboard).
 - 😴 **Sleep timer.** Pause Spotify after 15, 30 or 60 minutes, any number from 1 to 600, or at the end of the song.
 - 🎨 **Themes.** Dark or light, an accent colour, the playing song's cover tinting the window, a choice of lyric fonts and sizes, and a *Motion* switch plus a *Performance* setting (Auto, Smooth, Fast) for slower PCs.
-- ⚙️ **Start with Windows**, start minimised, close to the tray, always on top. A second launch just brings the running window to the front.
+- ⚙️ **Start at login**, start minimised, close to the tray, always on top. A second launch just brings the running window to the front, or carries a command to the running app (`statusify --help`).
 
 <details open>
 <summary><b>A closer look</b></summary>
@@ -104,7 +102,7 @@ Notes for v2.2.0 and earlier are on the [Releases page](https://github.com/Kurep
 
 | Where | Keys |
 | --- | --- |
-| **Global hotkeys** (work while other apps have focus; rebind them in Settings) | `Ctrl+Alt+S` pause or resume the Discord status, `Ctrl+Alt+N` skip track, `Ctrl+Alt+I` skip an instrumental break, `Ctrl+Alt+O` desktop overlay on/off |
+| **Global hotkeys** (work while other apps have focus; rebind them in Settings; on Wayland bind the matching `statusify --…` command in your compositor instead) | `Ctrl+Alt+S` pause or resume the Discord status, `Ctrl+Alt+N` skip track, `Ctrl+Alt+I` skip an instrumental break, `Ctrl+Alt+O` desktop overlay on/off |
 | **In the Statusify window** | `Ctrl+1` to `Ctrl+4` switch page, `Space` play/pause, `Ctrl+Left` / `Ctrl+Right` previous / next, `Left` / `Right` seek 5 s (Lyrics page), `Ctrl+Up` / `Ctrl+Down` volume, `Ctrl+S` shuffle, `Ctrl+R` repeat, `Ctrl+L` like, `Ctrl+C` copy the current line, `Ctrl+F` search History, `Ctrl+M` mini player, `Ctrl+T` always on top, `F11` full screen |
 
 ---
@@ -123,9 +121,18 @@ The installer is for you alone and asks for no administrator rights.
 
 > **Windows may warn you the first time.** The installer isn't code-signed, so SmartScreen can say "Windows protected your PC": **More info → Run anyway**. Each release also carries a `SHA256SUMS.txt`; to check your download, run `Get-FileHash .\Statusify-Setup.exe -Algorithm SHA256` in PowerShell and compare the result with the line for `Statusify-Setup.exe`.
 
-### 🐧 Linux (beta)
+### 🐧 Linux
 
-Linux support is new and still in beta. There is no installer or package yet: build it from source with `scripts/install-linux.sh`, which installs Statusify for your user with an entry in your application launcher. [Linux installation](docs/linux.md) has the prerequisites, the Spicetify setup and the known limitations (on Wayland compositors such as Hyprland, window positioning, always-on-top and global hotkeys depend on the compositor). Bug reports from Linux users are very welcome in [Issues](https://github.com/KurepaBoss/Statusify/issues).
+| You have | Get |
+| --- | --- |
+| Any distribution | **[Statusify.AppImage](https://github.com/KurepaBoss/Statusify/releases/latest/download/Statusify.AppImage)**: `chmod +x Statusify.AppImage`, then run it. It updates itself from Settings. |
+| Debian, Ubuntu, Mint | the `.deb` from the [latest release](https://github.com/KurepaBoss/Statusify/releases/latest): `sudo apt install ./Statusify_*_amd64.deb` |
+| Fedora, openSUSE | the `.rpm` from the [latest release](https://github.com/KurepaBoss/Statusify/releases/latest): `sudo dnf install ./Statusify-*.x86_64.rpm` |
+| Arch | the PKGBUILD in [`packaging/aur/statusify-bin`](packaging/aur/statusify-bin) (`makepkg -si`), or build from source with `scripts/install-linux.sh` |
+
+You need the **desktop Discord app** and a desktop Spotify client. (Statusify looks for Discord's socket where the official app, its Flatpak and Snap, and Vesktop put it; the official app is the one it was tested with.) For Spotify's own lyrics, the queue and likes, install [Spicetify](https://spicetify.app) and press **Settings → Spotify lyrics → Set up…**; without it Statusify still shows the song, with lyrics from LRCLIB. The [Linux guide](docs/linux.md) covers Wayland and X11, key bindings, the tray on GNOME, and building from source.
+
+To check a download: `sha256sum -c SHA256SUMS.txt --ignore-missing` in the folder with the file and the release's `SHA256SUMS.txt`.
 
 ### First run
 
@@ -160,7 +167,7 @@ spicetify backup apply
 
 ### Updating
 
-**Settings → Updates → Check now** says whether a newer version exists and shows what's new in it. Statusify also checks in the background, every few hours at most; when it finds a newer version it opens the same dialog by itself, once for each version (*Later* closes it, and that version then shows only in Settings). To update, download the newer `Statusify-Setup.exe` from the [Releases page](https://github.com/KurepaBoss/Statusify/releases) and run it; a copy installed with `Statusify-Setup.exe` can also fetch the installer itself, check it against the published SHA-256 and run it. Your data lives outside the install folder, so it stays.
+**Settings → Updates → Check now** says whether a newer version exists and shows what's new in it. Statusify also checks in the background, every few hours at most; when it finds a newer version it opens the same dialog by itself, once for each version (*Later* closes it, and that version then shows only in Settings). To update, download the newer `Statusify-Setup.exe` from the [Releases page](https://github.com/KurepaBoss/Statusify/releases) and run it; a copy installed with `Statusify-Setup.exe` can also fetch the installer itself, check it against the published SHA-256 and run it. Your data lives outside the install folder, so it stays. On Linux an AppImage updates itself the same way (download, check, replace, restart); a `.deb`, `.rpm` or AUR package is updated by your package manager, and the dialog opens the release page.
 
 ---
 
@@ -286,6 +293,8 @@ npx tauri build --no-bundle   # the app only: src-tauri\target\release\statusify
 npx tauri build               # the NSIS installer: src-tauri\target\release\bundle\nsis\
 ```
 
+On Linux, install the libraries first (Arch: `sudo pacman -S --needed base-devel rust nodejs npm webkit2gtk-4.1 libayatana-appindicator gtk-layer-shell librsvg patchelf`; the [Linux guide](docs/linux.md) lists the Debian and Fedora names). `npx tauri build` then makes the `.deb`, `.rpm` and AppImage under `src-tauri/target/release/bundle/`, and `bash scripts/install-linux.sh` builds and installs it for your user without packaging anything.
+
 A plain `cargo build` makes a development-mode exe that does **not** embed the frontend. Use `tauri build`. For a live-reloading window, run `npx tauri dev`.
 
 **A throwaway copy beside your real install.** These settings keep a test copy away from your data, your port and your Discord profile:
@@ -299,7 +308,7 @@ A plain `cargo build` makes a development-mode exe that does **not** embed the f
 1. Bump the version everywhere: `package.json`, `package-lock.json`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock` and `src-tauri/tauri.conf.json`. Update the README's header, its badge and its *What's New* section (it holds only the latest release's notes).
 2. `node scripts/check-version-sync.mjs --strict` confirms they all agree.
 To build the installer by hand, `powershell -ExecutionPolicy Bypass -File scripts\package.ps1 -Strict` does the version check, `npm ci`, the frontend and `tauri build --bundles nsis`, and writes `release-assets\` with `Statusify-Setup.exe`, the versioned copy and `SHA256SUMS.txt` (see `docs/RELEASING.md`).
-3. Push a tag, `git tag v3.0.0 && git push origin v3.0.0`. The *Release* workflow builds the installer, publishes `Statusify-Setup.exe`, the versioned `Statusify_3.0.0_x64-setup.exe` and `SHA256SUMS.txt`, and uses the README's *What's New* section as the release notes. It stops with an error if that section is missing, empty, unfinished or contains relative links, or if the tag and the version disagree.
+3. Push a tag, `git tag v3.1.0 && git push origin v3.1.0`. The *Release* workflow builds the Windows installer (`Statusify-Setup.exe` and the versioned `Statusify_3.1.0_x64-setup.exe`) and the Linux packages (`Statusify.AppImage`, the versioned AppImage, the `.deb` and the `.rpm`), publishes them with one `SHA256SUMS.txt`, and uses the README's *What's New* section as the release notes. It stops with an error if that section is missing, empty, unfinished or contains relative links, or if the tag and the version disagree.
 
 ---
 
@@ -313,7 +322,7 @@ cd src-tauri
 cargo test --release           # the backend
 ```
 
-The Rust tests run against fakes, a local stand-in for LRCLIB and a fake Discord pipe, and never touch the network or a real Discord profile. The *Tests* workflow runs all of this, plus the version check, on every push and pull request.
+The Rust tests run against fakes, a local stand-in for LRCLIB and a fake Discord pipe, and never touch the network or a real Discord profile. The *Tests* workflow runs all of this, plus the version check, on Windows and on Linux, on every push and pull request.
 
 ---
 

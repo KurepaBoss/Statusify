@@ -1,19 +1,25 @@
 name: Release
 
 # Cut a release by pushing a tag that matches the app's version:
-#   git tag v3.0.0 && git push origin v3.0.0
+#   git tag v3.1.0 && git push origin v3.1.0
 #
-# The run builds the NSIS installer, then creates the GitHub Release with
-#   Statusify-Setup.exe                 (the stable name the README links to)
-#   Statusify_<version>_x64-setup.exe   (the same file, versioned)
-#   SHA256SUMS.txt
-# and uses the README's "What's New in v<version>" section as the release
-# body. It fails, before building anything slow, if that section is missing,
+# Two jobs build the packages, a third publishes them together:
+#   windows   Statusify-Setup.exe                 (the stable name the README links to)
+#             Statusify_<version>_x64-setup.exe   (the same file, versioned)
+#   linux     Statusify_<version>_amd64.AppImage  (and Statusify.AppImage, the same file)
+#             Statusify_<version>_amd64.deb
+#             Statusify-<version>-1.x86_64.rpm
+#   publish   SHA256SUMS.txt for all of them, and the GitHub Release, with the
+#             README's "What's New in v<version>" section as its body.
+# The app's updater looks for the versioned installer (Windows) or AppImage
+# (Linux) by exactly these names, and for its line in SHA256SUMS.txt.
+#
+# It fails, before building anything slow, if the notes section is missing,
 # empty, unfinished or has relative links, or if the tag and the version in
-# the repository disagree.
+# the repository disagree. Nothing is published unless both builds succeed.
 #
 # Run by hand from the Actions tab, it does everything except publish: the
-# installer and notes are left as a workflow artifact, for checking that a
+# packages and notes are left as workflow artifacts, for checking that a
 # change still packages before committing to a tag.
 on:
   push:
@@ -29,7 +35,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  release:
+  windows:
     runs-on: windows-latest
     # A cold cache means compiling every dependency twice over with fat LTO
     # (the tests, then the app), and the installer on top.
@@ -128,25 +134,120 @@ jobs:
       - name: Keep the assets with the run
         uses: actions/upload-artifact@v4
         with:
-          name: Statusify-release
+          name: Statusify-windows
           path: |
             release-assets/*
             release-notes.md
           if-no-files-found: error
 
-      # Only for a pushed tag. If a release for the tag already exists (a
-      # re-run) it is updated rather than duplicated.
+  linux:
+    # The oldest Ubuntu the runners offer: an AppImage runs on any system
+    # whose glibc is at least as new as the one it was built against.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      # WebKitGTK and GTK for the window, the tray library, layer-shell for the
+      # mini player and overlay on Wayland, and what the bundlers need.
+      - name: Install the system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev \
+            libgtk-layer-shell-dev libssl-dev patchelf rpm file
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      # The same key as tests.yml's Linux job.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          shared-key: statusify-linux-release
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Check that the versions agree
+        run: node scripts/check-version-sync.mjs --strict
+
+      - name: Build the frontend
+        run: npm run build
+
+      - name: Frontend and release-script tests
+        run: node --test
+
+      - name: Backend tests
+        working-directory: src-tauri
+        run: cargo test --release
+
+      # bundle.targets in tauri.linux.conf.json: deb, rpm and AppImage.
+      - name: Build the packages
+        run: npx tauri build
+
+      - name: Name the assets and write the checksums
+        run: |
+          set -euo pipefail
+          ver=$(jq -r .version package.json)
+          bundle=src-tauri/target/release/bundle
+          mkdir -p release-assets
+          for built in "appimage/Statusify_${ver}_amd64.AppImage" "deb/Statusify_${ver}_amd64.deb" "rpm/Statusify-${ver}-1.x86_64.rpm"; do
+            if [ ! -s "$bundle/$built" ]; then
+              echo "The bundler did not produce $built. It made:"; find "$bundle" -maxdepth 2 -type f
+              exit 1
+            fi
+            cp "$bundle/$built" release-assets/
+          done
+          # The stable name the README links to (releases/latest/download/Statusify.AppImage).
+          cp "release-assets/Statusify_${ver}_amd64.AppImage" release-assets/Statusify.AppImage
+          chmod +x release-assets/*.AppImage
+          (cd release-assets && sha256sum Statusify.AppImage "Statusify_${ver}_amd64.AppImage" "Statusify_${ver}_amd64.deb" "Statusify-${ver}-1.x86_64.rpm" > SHA256SUMS-linux.txt)
+          cat release-assets/SHA256SUMS-linux.txt
+
+      - name: Keep the assets with the run
+        uses: actions/upload-artifact@v4
+        with:
+          name: Statusify-linux
+          path: release-assets/*
+          if-no-files-found: error
+
+  # Only for a pushed tag, and only when both builds made their packages. If a
+  # release for the tag already exists (a re-run) it is updated rather than
+  # duplicated.
+  publish:
+    needs: [windows, linux]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      # One checksum list for every package: the updater on either system
+      # reads its own line from it.
+      - name: Gather the assets
+        run: |
+          set -euo pipefail
+          mkdir release-assets
+          find artifacts -type f \( -name '*.exe' -o -name '*.AppImage' -o -name '*.deb' -o -name '*.rpm' \) -exec cp {} release-assets/ \;
+          cat "$(find artifacts -name SHA256SUMS.txt)" "$(find artifacts -name SHA256SUMS-linux.txt)" > release-assets/SHA256SUMS.txt
+          cp "$(find artifacts -name release-notes.md)" release-notes.md
+          (cd release-assets && sha256sum -c SHA256SUMS.txt)
+          ls -l release-assets
+
       - name: Publish the GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_name }}
           name: Statusify ${{ github.ref_name }}
           body_path: release-notes.md
-          files: |
-            release-assets/Statusify-Setup.exe
-            release-assets/Statusify_*_x64-setup.exe
-            release-assets/SHA256SUMS.txt
+          files: release-assets/*
           fail_on_unmatched_files: true
           draft: false
           prerelease: false

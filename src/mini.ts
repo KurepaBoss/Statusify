@@ -9,6 +9,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { call, onSnapshot, player, position, snapshot, type Snapshot } from "./api";
 import { luma, lyricOffset, miniLyric, mix, parseColor, pickAccent, rgb, type L } from "./win_common";
+import { layerDrag } from "./win_layer";
 
 const IDLE_DELAY_MS = 1500; // pointer away this long -> dim
 const LYRIC_ANIM_MS = 280;
@@ -48,13 +49,22 @@ pill.addEventListener("pointerenter", () => {
 pill.addEventListener("pointerleave", () => {
   // Mid-drag the pointer can briefly outrun the window; only the end of the
   // gesture counts as leaving (Python ignored Leave while dragging).
-  if (down?.moved) return;
+  if (down?.moved || layer.active()) return;
   pill.classList.remove("hover");
   scheduleAway();
 });
 
 type Hit = "toggle" | "prev" | "next" | null;
-let down: { x: number; y: number; hit: Hit; moved: boolean } | null = null;
+let down: { x: number; y: number; cx: number; cy: number; hit: Hit; moved: boolean } | null = null;
+/** On Wayland the pill is a layer surface: the page drags it (see win_layer.ts). */
+const isLayer = () => !!snapshot()?.extras?.windows?.layer;
+const layer = layerDrag(pill, "mini", () => {
+  down = null;
+  if (!pill.matches(":hover")) {
+    pill.classList.remove("hover");
+    scheduleAway();
+  }
+});
 
 function hitOf(t: EventTarget | null): Hit {
   const b = (t as HTMLElement | null)?.closest?.(".ctl") as HTMLElement | null;
@@ -63,7 +73,7 @@ function hitOf(t: EventTarget | null): Hit {
 
 pill.addEventListener("pointerdown", (e) => {
   if (e.button !== 0) return;
-  down = { x: e.screenX, y: e.screenY, hit: hitOf(e.target), moved: false };
+  down = { x: e.screenX, y: e.screenY, cx: e.clientX, cy: e.clientY, hit: hitOf(e.target), moved: false };
   // A press on the pill stops a snap glide in progress (a click elsewhere does not).
   void call("windows", "mini_press");
 });
@@ -74,6 +84,7 @@ pill.addEventListener("pointermove", (e) => {
   const dy = e.screenY - d.y;
   if (dx * dx + dy * dy < DRAG_PX * DRAG_PX) return; // a click with a shaky hand, not a drag
   d.moved = true;
+  if (isLayer()) return layer.begin({ clientX: d.cx, clientY: d.cy });
   // Native drag: smooth, and the backend sees the Moved events and settles it.
   getCurrentWindow().startDragging().catch(() => {});
 });
@@ -88,6 +99,7 @@ pill.addEventListener("pointerup", (e) => {
   }
 });
 const endGesture = () => {
+  if (layer.active()) return; // its own listeners end it
   const wasDrag = down?.moved;
   down = null;
   if (wasDrag && !pill.matches(":hover")) {
@@ -100,7 +112,9 @@ window.addEventListener("blur", endGesture);
 // startDragging eats the pointerup (and the window never has focus, so no blur):
 // the backend reports the end of the drag, and whether the pointer is still
 // on the pill, which decides between staying expanded and collapsing + dimming.
-pill.addEventListener("pointerenter", () => (down = null));
+pill.addEventListener("pointerenter", () => {
+  if (!layer.active()) down = null;
+});
 void listen<{ inside: boolean }>("mini-drag-end", (e) => {
   down = null;
   if (e.payload?.inside === false) {

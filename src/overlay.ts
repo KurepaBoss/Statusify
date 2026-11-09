@@ -24,6 +24,7 @@ import {
   type Syl,
   type View,
 } from "./win_common";
+import { layerDrag } from "./win_layer";
 
 const SLIDE_MS = 300;
 const IDLE_MS = 400;
@@ -300,12 +301,23 @@ const inButton = (t: EventTarget | null) => !!(t as HTMLElement | null)?.closest
 // startDragging runs the native caption-drag loop, which swallows the mouseup,
 // so the page never sees a "dblclick": the second press (detail 2) is the
 // double click, and it locks instead of starting another drag.
+/** On Wayland the strip is a layer surface: the page drags it (see win_layer.ts). */
+const isLayer = () => !!snapshot()?.extras?.windows?.layer;
+const layer = layerDrag(root, "overlay");
 root.addEventListener("mousedown", (e) => {
-  if (!unlocked || e.button !== 0 || inButton(e.target)) return;
+  if (!unlocked || inButton(e.target)) return;
+  // A drag cannot leave the screen a layer surface is on; the middle button moves it to the next one.
+  if (e.button === 1 && isLayer()) {
+    e.preventDefault();
+    void call("windows", "next_output", { label: "overlay" });
+    return;
+  }
+  if (e.button !== 0) return;
   if (e.detail >= 2) {
     void call("windows", "set_overlay_locked", { locked: true });
     return;
   }
+  if (isLayer()) return layer.begin(e);
   getCurrentWindow().startDragging().catch(() => {});
 });
 root.addEventListener(

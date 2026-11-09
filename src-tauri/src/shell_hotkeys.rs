@@ -147,8 +147,9 @@ pub fn all_configured(ctx: &Ctx) -> Vec<(&'static str, String)> {
     BINDINGS.iter().map(|b| (b.0, configured(ctx, b.0))).collect()
 }
 
-/// What a hotkey does. Runs off the UI thread (ctx.call may block).
-fn dispatch(ctx: &Arc<Ctx>, name: &str) {
+/// What a hotkey does. Runs off the UI thread (ctx.call may block). Also what
+/// the matching command-line action does (cli.rs).
+pub fn dispatch(ctx: &Arc<Ctx>, name: &str) {
     let r = match name {
         "skip" => {
             // Python sent {"type": "skip_track"}; the bridge understands it.

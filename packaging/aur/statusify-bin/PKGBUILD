@@ -1,0 +1,28 @@
+# Maintainer: KurepaBoss <https://github.com/KurepaBoss>
+#
+# Repackages the .deb from the GitHub release. Before publishing a new
+# version, run scripts/aur-pkgbuild.sh <version>: it sets pkgver and the
+# checksum from the release's SHA256SUMS.txt.
+pkgname=statusify-bin
+pkgver=3.1.0
+pkgrel=1
+pkgdesc="Synced Spotify lyrics on your Discord status"
+arch=('x86_64')
+url="https://github.com/KurepaBoss/Statusify"
+license=('MIT')
+depends=('webkit2gtk-4.1' 'gtk3' 'libayatana-appindicator' 'gtk-layer-shell')
+optdepends=('spicetify-cli: Spotify lyrics, the queue and likes through the Spicetify bridge'
+            'discord: the desktop client the status is shown through')
+provides=('statusify')
+conflicts=('statusify')
+source=("Statusify_${pkgver}_amd64.deb::${url}/releases/download/v${pkgver}/Statusify_${pkgver}_amd64.deb"
+        "LICENSE-${pkgver}::https://raw.githubusercontent.com/KurepaBoss/Statusify/v${pkgver}/LICENSE")
+noextract=("Statusify_${pkgver}_amd64.deb")
+# Filled in by scripts/aur-pkgbuild.sh once the release exists.
+sha256sums=('SKIP'
+            'SKIP')
+
+package() {
+    bsdtar -xOf "Statusify_${pkgver}_amd64.deb" 'data.tar.*' | bsdtar -xf - -C "${pkgdir}"
+    install -Dm644 "LICENSE-${pkgver}" "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+}

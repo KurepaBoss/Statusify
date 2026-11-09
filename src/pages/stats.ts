@@ -378,7 +378,19 @@ async function copyWrapped() {
       return canvasToBlob(c);
     });
     flash("Rendering…");
-    await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+    if (/Linux/i.test(navigator.userAgent)) {
+      // WebKitGTK's web clipboard does not carry images; the app copies it.
+      const b = await blob;
+      const png = await new Promise<string>((res, rej) => {
+        const r = new FileReader();
+        r.onload = () => res(String(r.result));
+        r.onerror = () => rej(r.error);
+        r.readAsDataURL(b);
+      });
+      await call("shell", "copy_image", { png });
+    } else {
+      await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+    }
     flash("Copied");
   } catch (e) {
     console.error("Could not copy Wrapped image", e);

@@ -88,6 +88,58 @@ pub struct Settings {
     pub listen_button: bool,
     pub instrumental_text: String,
     pub offset_ms: i64,
+    /// What the two text lines of the status say (see `render_template`).
+    pub details_template: String,
+    pub state_template: String,
+}
+
+/// The status as it has always been: the song on the first line, the lyric on the second.
+pub const DEFAULT_DETAILS_TEMPLATE: &str = "{title} — {artist}";
+pub const DEFAULT_STATE_TEMPLATE: &str = "{lyric}";
+
+/// The words a status template can use.
+pub struct TemplateVars<'a> {
+    pub title: &'a str,
+    pub artist: &'a str,
+    pub album: &'a str,
+    pub lyric: &'a str,
+}
+
+/// Fill a status template: `{title}`, `{artist}`, `{album}` and `{lyric}` are
+/// replaced; anything else, an unknown `{word}` included, is kept as typed.
+/// One pass, so a song called "{lyric}" is not expanded again.
+pub fn render_template(template: &str, v: &TemplateVars) -> String {
+    let mut out = String::with_capacity(template.len() + v.lyric.len());
+    let mut rest = template;
+    while let Some(open) = rest.find('{') {
+        out.push_str(&rest[..open]);
+        let tail = &rest[open..];
+        let known = [("{title}", v.title), ("{artist}", v.artist), ("{album}", v.album), ("{lyric}", v.lyric)];
+        match known.iter().find(|(name, _)| tail.starts_with(name)) {
+            Some((name, value)) => {
+                out.push_str(value);
+                rest = &tail[name.len()..];
+            }
+            None => {
+                out.push('{');
+                rest = &tail[1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// How many characters of lyric fit on the lyric line once the rest of its
+/// template is written out. The planner packs lines up to this, so a prefix
+/// never pushes the end of a lyric off the line.
+pub fn state_room(template: &str, title: &str, artist: &str, album: &str) -> usize {
+    if !template.contains("{lyric}") {
+        return MAX_STATE;
+    }
+    let fixed = render_template(template, &TemplateVars { title, artist, album, lyric: "" }).chars().count();
+    // A template that leaves almost nothing is cut at the end instead.
+    MAX_STATE.saturating_sub(fixed).max(32)
 }
 
 impl Default for Settings {
@@ -100,6 +152,8 @@ impl Default for Settings {
             listen_button: true,
             instrumental_text: DEFAULT_INSTRUMENTAL.into(),
             offset_ms: 0,
+            details_template: DEFAULT_DETAILS_TEMPLATE.into(),
+            state_template: DEFAULT_STATE_TEMPLATE.into(),
         }
     }
 }
@@ -116,6 +170,9 @@ impl Settings {
             if !t.is_empty() {
                 s.instrumental_text = t;
             }
+            let template = |key: &str, default: &str| Some(c.get_or("preferences", key, "")).filter(|t| !t.trim().is_empty()).unwrap_or_else(|| default.into());
+            s.details_template = template("status_details_template", DEFAULT_DETAILS_TEMPLATE);
+            s.state_template = template("status_state_template", DEFAULT_STATE_TEMPLATE);
         }
         s.offset_ms = e.offset_ms_for(snap.track.as_ref().map_or("", |t| t.uri.as_str()));
         s
@@ -146,6 +203,19 @@ pub struct ActivityInput<'a> {
 /// fighting it for the Playing slot.
 pub fn activity(a: &ActivityInput, s: &Settings, now_ms: i64) -> Value {
     let label = cut(&format!("{} — {}", a.title, a.artist), 128);
+    let f: Vec<&str> = a.lines.iter().map(String::as_str).filter(|l| !l.is_empty()).collect();
+    let lyric = if f.is_empty() { String::new() } else { join_lines(&f) };
+    fn vars<'b>(a: &'b ActivityInput, lyric: &'b str) -> TemplateVars<'b> {
+        TemplateVars { title: a.title, artist: a.artist, album: a.album, lyric }
+    }
+    // The first line. Discord rejects an activity with a text field shorter
+    // than 2 characters, so a template that comes out empty (the lyric on the
+    // first line, between lines) says the song instead.
+    let details = if s.details_template == DEFAULT_DETAILS_TEMPLATE {
+        label.clone()
+    } else {
+        Some(cut(render_template(&s.details_template, &vars(a, &lyric)).trim(), 128)).filter(|d| d.chars().count() >= 2).unwrap_or_else(|| label.clone())
+    };
     // Hover text on the cover: the album. Discord rejects the whole activity
     // if a text field is shorter than 2 characters.
     let hover = [a.album.trim(), a.artist, label.as_str()]
@@ -155,7 +225,7 @@ pub fn activity(a: &ActivityInput, s: &Settings, now_ms: i64) -> Value {
         .to_string();
     let mut act = json!({
         "type": 2,
-        "details": label,
+        "details": details,
         "status_display_type": if s.status_shows_song { STATUS_DISPLAY_DETAILS } else { STATUS_DISPLAY_NAME },
         "assets": {"large_image": if a.art.is_empty() { "spotify" } else { a.art },
                    "large_text": cut(&hover, 128)},
@@ -169,8 +239,15 @@ pub fn activity(a: &ActivityInput, s: &Settings, now_ms: i64) -> Value {
     if let (true, Some(url)) = (s.listen_button, &page) {
         act["buttons"] = json!([{"label": cut(LISTEN_LABEL, 32), "url": url}]);
     }
-    let f: Vec<&str> = a.lines.iter().map(String::as_str).filter(|l| !l.is_empty()).collect();
-    act["state"] = json!(if f.is_empty() { "— ".to_string() } else { cut(&join_lines(&f), MAX_STATE) });
+    act["state"] = json!(if s.state_template == DEFAULT_STATE_TEMPLATE {
+        if f.is_empty() { "— ".to_string() } else { cut(&lyric, MAX_STATE) }
+    } else {
+        let room = state_room(&s.state_template, a.title, a.artist, a.album);
+        let shown = cut(&lyric, room);
+        let line = cut(render_template(&s.state_template, &vars(a, &shown)).trim(), MAX_STATE);
+        // Only decoration left (a note, a pair of quotes around nothing): the usual dash.
+        if line.chars().any(char::is_alphanumeric) && line.chars().count() >= 2 { line } else { "— ".to_string() }
+    });
     // Milliseconds: whole seconds let the progress bar drift up to 1 s.
     if let Some((pos, dur)) = a.timing {
         if dur > 0 {
@@ -621,7 +698,8 @@ impl Presence {
             }
             let hist: Vec<f64> = self.rl.iter().map(|x| pos - now.duration_since(*x).as_secs_f64() * 1000.0).collect();
             let wait = self.gate_until(known).map_or(0.0, |c| c.saturating_duration_since(now).as_secs_f64() * 1000.0);
-            let lim = Limits { calls: RATE_CALLS, window_ms: RATE_WINDOW.as_secs_f64() * 1000.0, max_state: MAX_STATE, ..Default::default() };
+            let room = snap.track.as_ref().map_or(MAX_STATE, |t| state_room(&s.state_template, &t.title, &t.artist, &t.album));
+            let lim = Limits { calls: RATE_CALLS, window_ms: RATE_WINDOW.as_secs_f64() * 1000.0, max_state: room, ..Default::default() };
             self.upcoming = Some(plan::plan(&self.units, pos, &hist, &self.shown, pos + wait, lim));
             self.plan_anchor = (pos, now);
         }

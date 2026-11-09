@@ -79,6 +79,10 @@ pub static DEFS: &[Def] = &[
     d("preferences", "link_track", Kind::Bool, "true"),
     d("preferences", "listen_button", Kind::Bool, "true"),
     d("preferences", "instrumental_text", Kind::Text, INSTRUMENTAL_DEFAULT),
+    d("preferences", "status_details_template", Kind::Text, crate::presence::DEFAULT_DETAILS_TEMPLATE),
+    d("preferences", "status_state_template", Kind::Text, crate::presence::DEFAULT_STATE_TEMPLATE),
+    // Spotify (Linux: what to read when the Spicetify bridge is not connected)
+    d("preferences", "mpris", Kind::Choice(&["spotify", "any", "off"]), "spotify"),
     // History and privacy
     d("preferences", "save_history", Kind::Bool, "true"),
     d("preferences", "blacklist", Kind::Lines, ""),

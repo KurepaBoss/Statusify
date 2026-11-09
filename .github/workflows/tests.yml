@@ -18,8 +18,8 @@ concurrency:
 
 jobs:
   test:
-    # Windows: the backend uses named pipes, the registry and global hotkeys,
-    # and the app only ever ships for Windows.
+    # Windows: named pipes, the registry, the NSIS updater.
+    name: test (windows)
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
@@ -58,3 +58,54 @@ jobs:
       - name: Backend tests
         working-directory: src-tauri
         run: cargo test --release
+
+  # Linux: Unix sockets, MPRIS, layer-shell, XDG paths. The same steps, on the
+  # system the Linux packages are built on.
+  test-linux:
+    name: test (linux)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev \
+            libgtk-layer-shell-dev libssl-dev
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      # The same key as release.yml's Linux job, so the tag build starts from this cache.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          shared-key: statusify-linux-release
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Check that the versions agree
+        run: node scripts/check-version-sync.mjs --strict
+
+      - name: Build the frontend
+        run: npm run build
+
+      - name: Frontend and release-script tests
+        run: node --test
+
+      - name: Backend tests
+        working-directory: src-tauri
+        run: cargo test --release
+
+      # The path rules are also checked without the crate (a plain rustc test).
+      - name: Linux path rules
+        run: |
+          rustc --edition=2021 --test tests/linux_paths.rs -o "$RUNNER_TEMP/statusify-path-tests"
+          "$RUNNER_TEMP/statusify-path-tests" --test-threads=1

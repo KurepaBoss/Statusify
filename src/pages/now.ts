@@ -120,7 +120,8 @@ let overflow: string[] = [];
 type Cur = { baseKey: string; extra: string; subSig: string; kind: "synced" | "plain" | "none"; specs: RowSpec[]; plan: L.PlanRow[]; t0s: number[]; n: number; geo: string };
 const cur: Cur = { baseKey: "", extra: "", subSig: "", kind: "none", specs: [], plan: [], t0s: [], n: 0, geo: "" };
 
-const live = () => !!snap?.bridge_connected;
+// Connected to a player: through the Spicetify bridge, or (Linux) over MPRIS.
+const live = () => !!snap?.bridge_connected || !!snap?.extras?.mpris;
 const nowS = () => performance.now() / 1000;
 
 // ── Preferences, theme, backdrop ────────────────────────────

@@ -166,6 +166,9 @@ fn legacy_startup_on() -> bool {
     legacy_startup_lnk().is_some_and(|p| p.exists())
 }
 
+/// What the autostart switch is called in the log and in errors.
+const AUTOSTART_WORDS: &str = if cfg!(windows) { "Start with Windows" } else { "Start at login" };
+
 fn autostart_now(ctx: &Ctx) -> bool {
     ctx.app.autolaunch().is_enabled().unwrap_or(false)
 }
@@ -174,13 +177,13 @@ fn autostart_now(ctx: &Ctx) -> bool {
 fn set_autostart(ctx: &Ctx, on: bool) -> Result<bool, String> {
     let al = ctx.app.autolaunch();
     if on {
-        al.enable().map_err(|e| format!("Could not change start with Windows: {e}"))?;
+        al.enable().map_err(|e| format!("Could not change {}: {e}", AUTOSTART_WORDS.to_lowercase()))?;
     } else if al.is_enabled().unwrap_or(false) {
         // Nothing to remove is not an error.
-        al.disable().map_err(|e| format!("Could not change start with Windows: {e}"))?;
+        al.disable().map_err(|e| format!("Could not change {}: {e}", AUTOSTART_WORDS.to_lowercase()))?;
     }
     let now = autostart_now(ctx);
-    crate::log(&format!("Launch with Windows {}", if now { "enabled" } else { "disabled" }));
+    crate::log(&format!("{AUTOSTART_WORDS} {}", if now { "enabled" } else { "disabled" }));
     Ok(now)
 }
 
@@ -247,17 +250,29 @@ fn create_desktop_shortcut() -> Result<String, String> {
     Ok(path)
 }
 
+/// A launcher on the Desktop: a copy of the installed application entry (a
+/// package's, or the one scripts/install-linux.sh wrote), else one written
+/// here that starts this very file (an AppImage, a build run from its folder).
 #[cfg(not(windows))]
 fn create_desktop_shortcut() -> Result<String, String> {
-    let source = crate::platform::xdg_dir("XDG_DATA_HOME", ".local/share")
-        .ok_or("HOME is not set")?.join("applications/com.statusify.app.desktop");
     let out = std::process::Command::new("xdg-user-dir").arg("DESKTOP").output().map_err(|e| e.to_string())?;
     if !out.status.success() { return Err("Could not find your Desktop folder".into()); }
     let desktop = std::path::PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
     if !desktop.is_absolute() { return Err("Desktop folder must be an absolute path".into()); }
     std::fs::create_dir_all(&desktop).map_err(|e| e.to_string())?;
     let target = desktop.join("Statusify.desktop");
-    std::fs::copy(source, &target).map_err(|e| e.to_string())?;
+    let mut dirs: Vec<std::path::PathBuf> = crate::platform::xdg_dir("XDG_DATA_HOME", ".local/share").into_iter().collect();
+    dirs.extend(["/usr/local/share", "/usr/share"].map(std::path::PathBuf::from));
+    let installed = dirs.iter().flat_map(|d| crate::platform::DESKTOP_ENTRY_NAMES.iter().map(move |n| d.join("applications").join(n))).find(|p| p.is_file());
+    match installed {
+        Some(source) => {
+            std::fs::copy(source, &target).map_err(|e| e.to_string())?;
+        }
+        None => {
+            let exe = crate::platform::self_exe().map_err(|e| e.to_string())?;
+            std::fs::write(&target, crate::platform::desktop_entry(&exe.to_string_lossy())).map_err(|e| e.to_string())?;
+        }
+    }
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?;
     Ok(target.to_string_lossy().into_owned())
@@ -266,7 +281,7 @@ fn create_desktop_shortcut() -> Result<String, String> {
 /// Start a fresh copy a moment after this one exits (so the single-instance
 /// lock is free), then exit. Tauri's own restart() can race that lock.
 fn relaunch(ctx: &Ctx) -> Result<(), String> {
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let exe = crate::platform::self_exe().map_err(|e| e.to_string())?;
     win::quit_prepare(ctx);
     relaunch_command(&exe).spawn().map_err(|e| format!("Could not restart: {e}"))?;
     crate::log("Restarting");
@@ -326,6 +341,8 @@ impl Inner {
             "hotkey_errors": *self.errors.lock().unwrap(),
             "app_id_set": configured.is_some() || running_app_id().is_some(),
             "rpc_disabled": crate::platform::rpc_disabled(),
+            "os": std::env::consts::OS,
+            "layer_shell": crate::platform::layer_shell(),
             "needs_restart": !crate::platform::rpc_disabled() && configured != running_app_id(),
         });
         let mut last = self.pushed.lock().unwrap();
@@ -349,6 +366,8 @@ impl Inner {
         json!({
             "version": env!("CARGO_PKG_VERSION"),
             "platform": std::env::consts::OS,
+            "wayland": cfg!(target_os = "linux") && std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty()),
+            "layer_shell": crate::platform::layer_shell(),
             "rpc_disabled": crate::platform::rpc_disabled(),
             "data_dir": ctx.data_dir.to_string_lossy(),
             "data_dir_mode": crate::datadir::current_mode().map(|m| m.id()),
@@ -424,6 +443,18 @@ impl Feature for Shell {
         let me = &self.inner;
         let s = |k: &str| args.get(k).and_then(|v| v.as_str()).map(|v| v.trim().to_string());
         match action {
+            // Linux: the pages hand their images over, because the web
+            // clipboard there does not carry one (clipboard.rs).
+            #[cfg(target_os = "linux")]
+            "copy_image" => {
+                use base64::Engine as _;
+                let b64 = args.get("png").and_then(|v| v.as_str()).ok_or("png: base64 required")?;
+                let bytes = base64::engine::general_purpose::STANDARD
+                    .decode(b64.rsplit(',').next().unwrap_or(""))
+                    .map_err(|e| format!("bad image data: {e}"))?;
+                crate::clipboard::copy_png(&ctx.app, bytes)?;
+                Ok(json!(true))
+            }
             "get_state" => Ok(me.state(ctx)),
             "set_autostart" => {
                 let on = args.get("enabled").and_then(|v| v.as_bool()).ok_or("shell.set_autostart: missing enabled")?;

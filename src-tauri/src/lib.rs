@@ -1,5 +1,8 @@
 mod app_icon;
 mod bridge;
+mod cli;
+#[cfg(target_os = "linux")]
+mod clipboard;
 #[cfg(all(test, windows))]
 mod bench_bridge;
 mod config;
@@ -22,6 +25,10 @@ mod autostart {
     pub const RUN_VALUE: &str = "StatusifyDesktop";
 }
 mod datadir;
+#[cfg(target_os = "linux")]
+mod layer;
+#[cfg(target_os = "linux")]
+mod mpris;
 mod platform;
 
 use engine::Engine;
@@ -145,17 +152,30 @@ async fn call(app: tauri::State<'_, App>, feature: String, action: String, args:
 pub fn run() {
     // First, so that a panic anywhere (the release build aborts on one) leaves a line in the log.
     panic_log::install();
+    cli::answer_and_exit_if_asked();
+    // Before anything touches GTK, and before any thread exists to race the environment.
+    #[cfg(target_os = "linux")]
+    let display_backend = platform::choose_display_backend();
     let resolved = datadir::choose();
     let dir = resolved.dir.clone();
     let made = datadir::prepare(&dir);
     datadir::rotate_log(&dir.join("statusify-rs.log"), 1_000_000);
     let _ = dotenvy::from_path(dir.join(".env"));
-    let _ = LOG.set(Mutex::new(
-        std::fs::OpenOptions::new().create(true).append(true).open(dir.join("statusify-rs.log")).ok(),
-    ));
-    log(&format!("Statusify {} · data in {} ({})", env!("CARGO_PKG_VERSION"), dir.display(), resolved.mode.label()));
-    if let Err(e) = made {
-        log(&format!("Could not create the data folder: {e}"));
+    // A launch that only carries an action to the running app (a key binding
+    // may fire many times a minute) leaves the log alone.
+    let courier = !cli::actions(&std::env::args().collect::<Vec<_>>()).is_empty();
+    if !courier {
+        let _ = LOG.set(Mutex::new(
+            std::fs::OpenOptions::new().create(true).append(true).open(dir.join("statusify-rs.log")).ok(),
+        ));
+        log(&format!("Statusify {} · data in {} ({})", env!("CARGO_PKG_VERSION"), dir.display(), resolved.mode.label()));
+        if let Err(e) = made {
+            log(&format!("Could not create the data folder: {e}"));
+        }
+    }
+    #[cfg(target_os = "linux")]
+    if !courier {
+        log(&format!("Display  ·  {display_backend}"));
     }
 
     // The taskbar identity must be set before the first window exists.
@@ -163,14 +183,24 @@ pub fn run() {
     app_icon::set_app_user_model_id(&context.config().identifier);
     let mut autostart = tauri_plugin_autostart::Builder::new().app_name(autostart::RUN_VALUE);
     if platform::rpc_disabled() {
-        // Autostart launches the binary directly, bypassing our shell launcher.
+        // The autostart entry starts the binary itself, so the switch has to be in it.
         autostart = autostart.arg("--disable-rpc");
         log(platform::RPC_DISABLED_NOTE);
     }
 
     tauri::Builder::default()
         // Shell plugins (single-instance first: a second launch only focuses the first).
-        .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| shell_window::show_main(app)))
+        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+            // A second launch: do what it asked for, else show the window.
+            let wanted = cli::actions(&argv);
+            match app.try_state::<App>() {
+                Some(a) if !wanted.is_empty() => {
+                    let ctx = a.ctx.clone();
+                    std::thread::spawn(move || wanted.into_iter().for_each(|flag| cli::run(&ctx, flag)));
+                }
+                _ => shell_window::show_main(app),
+            }
+        }))
         .plugin(app_icon::plugin())
         .on_window_event(app_icon::on_window_event)
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
@@ -178,6 +208,12 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .setup(move |app| {
+            // Reaching here means no Statusify was running to take an action.
+            let args: Vec<String> = std::env::args().collect();
+            if cli::actions(&args).iter().any(|a| *a != "--show") {
+                eprintln!("Statusify is not running.");
+                std::process::exit(1);
+            }
             let handle = app.handle().clone();
             let store = match db::Store::open(&dir) {
                 Ok(s) => Some(s),
@@ -192,6 +228,9 @@ pub fn run() {
             });
             let config = Arc::new(config::Config::open(&dir));
             let outbox = bridge::Outbox::default();
+            // The stand-in for the Spicetify bridge when it is not connected.
+            #[cfg(target_os = "linux")]
+            tauri::async_runtime::spawn(mpris::run(engine.clone(), outbox.clone(), config.clone()));
             let ctx = Arc::new(Ctx { engine: engine.clone(), outbox: outbox.clone(), config, app: handle, data_dir: dir.clone(), features: Default::default() });
             let feats = features::all();
             let _ = ctx.features.set(feats.clone());

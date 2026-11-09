@@ -1,5 +1,6 @@
 // Settings page (owner: shell agent). Port of the Python app's Settings page:
 // grouped cards, one control per row, everything saves as you change it.
+import { STATUS_PRESETS, DEFAULT_DETAILS, DEFAULT_STATE, presetOf, previewStatus } from "./settings_status";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { call, onSnapshot, player, position, seek, type Snapshot } from "../api";
 import { getPrefs, initTheme, onPrefs, refreshPrefs, setPrefs, type Prefs } from "./settings_theme";
@@ -208,6 +209,9 @@ const section = (title: string, sub?: string) => h("div", "set-section", h("h2",
 
 // ── helpers over backend state ───────────────────────────────────
 const core = () => (snap?.extras?.core ?? {}) as Record<string, any>;
+/** The player being read over MPRIS (Linux, no Spicetify bridge), or "". */
+const mprisPlayer = () => String((snap?.extras?.mpris as Record<string, any> | null | undefined)?.player ?? "");
+const isLinux = () => shell.platform === "linux";
 const windowsState = () => (snap?.extras?.windows ?? {}) as Record<string, any>;
 
 /** Write a setting. The page and the theme answer at once; a refusal rolls back. */
@@ -655,6 +659,35 @@ function build(): HTMLElement {
     }
     void refreshShell();
   };
+  // Status templates: presets, the two fields, and what they come out as.
+  const statusDetails = () => String(P().status_details_template ?? DEFAULT_DETAILS);
+  const statusState = () => String(P().status_state_template ?? DEFAULT_STATE);
+  const presetRow = h("div", "set-btnrow wrap");
+  for (const preset of STATUS_PRESETS) {
+    const b = btn(preset.name, () => {
+      void (async () => {
+        try {
+          await setPref("status_details_template", preset.details);
+          await setPref("status_state_template", preset.state);
+        } catch (e) {
+          fail(e);
+        }
+        syncAll();
+      })();
+    });
+    presetRow.append(reg(b, (el) => el.classList.toggle("on", presetOf(statusDetails(), statusState())?.id === preset.id)));
+  }
+  const statusPreview = reg(h("div", "set-status-preview"), (el) => {
+    const t = snap?.track;
+    const line = String(core().line || "").trim();
+    const shown = previewStatus(statusDetails(), statusState(), {
+      title: t?.title || "Song title",
+      artist: t?.artist || "Artist",
+      album: t?.album || "Album",
+      lyric: line || "The line being sung",
+    });
+    el.replaceChildren(h("span", "label", "Preview"), h("b", "", shown.details), h("span", "", shown.state));
+  });
   const appIdBtn = reg(btn("Add…", () => appIdDialog(false)), (b) => (b.textContent = shell.app_id_set ? "Change…" : "Add…"));
   const discord = card([
     {
@@ -675,6 +708,11 @@ function build(): HTMLElement {
     { title: "Link the song to Spotify", desc: "Clicking the title opens the track.", ctl: prefSwitch("link_track") },
     { title: "Show 'Listen on Spotify' button", desc: "Friends can open the track from your profile. Discord hides it from you.", ctl: prefSwitch("listen_button") },
     { title: "Instrumental text", desc: "Shown on Discord between sung lines.", ctl: field(() => String(P().instrumental_text ?? ""), (v) => setPref("instrumental_text", v), "wide") },
+    { title: "Status text", desc: "What the two lines of your status say. Pick a layout, or write your own with {title}, {artist}, {album} and {lyric}." },
+    { full: presetRow },
+    { title: "First line", ctl: field(statusDetails, (v) => setPref("status_details_template", v), "wide", DEFAULT_DETAILS) },
+    { title: "Second line", ctl: field(statusState, (v) => setPref("status_state_template", v), "wide", DEFAULT_STATE) },
+    { full: statusPreview },
     { title: "App profiles", desc: "Save several Discord App IDs and switch between them." },
     { full: list },
     {
@@ -704,7 +742,15 @@ function build(): HTMLElement {
     }, "wide", "e.g. ctrl+alt+n"),
     note: () => String(shell.hotkey_errors?.[name] || ""),
   });
+  // No Wayland application can grab a key; the compositor runs a command instead.
+  const waylandKeys = reg(h("div", "set-keys-note"), (el) => (el.parentElement!.hidden = !shell.wayland));
+  waylandKeys.append(
+    h("p", "", "On Wayland these keys only reach Statusify while an X11 window has focus. Bind the matching command in your desktop's or compositor's shortcut settings instead; each one talks to the running Statusify:"),
+    h("code", "", "statusify --next\nstatusify --skip-instrumental\nstatusify --toggle-status\nstatusify --toggle-overlay"),
+    h("p", "", "More: --play-pause, --previous, --toggle-mini, --toggle-overlay-lock, --show. See statusify --help."),
+  );
   const hotkeys = card([
+    { full: waylandKeys },
     hotkeyRow("Skip track", "skip"),
     hotkeyRow("Skip instrumental", "skip_instr"),
     hotkeyRow("Pause Discord status", "toggle"),
@@ -747,15 +793,31 @@ function build(): HTMLElement {
   const spotify = card([
     {
       title: "Lyrics connection",
-      desc: () => (snap?.bridge_connected ? "Statusify is reading Spotify through Spicetify." : "Statusify reads Spotify, and gets the lyrics, through Spicetify."),
-      ctl: value(() => (snap?.bridge_connected ? "Connected" : "Not connected"), 100, () => !!snap?.bridge_connected),
+      desc: () =>
+        snap?.bridge_connected
+          ? "Statusify is reading Spotify through Spicetify."
+          : mprisPlayer()
+            ? `Statusify is reading ${mprisPlayer()} directly (MPRIS). Lyrics come from LRCLIB; set up Spicetify for Spotify's own lyrics, the queue and likes.`
+            : "Statusify reads Spotify, and gets the lyrics, through Spicetify.",
+      ctl: value(() => (snap?.bridge_connected ? "Connected" : mprisPlayer() ? "MPRIS" : "Not connected"), 100, () => !!snap?.bridge_connected || !!mprisPlayer()),
     },
     {
       title: "Set up or repair",
-      desc: "Installs Spicetify if it is missing and adds Statusify's lyrics bridge. Spotify restarts once. Needs the Spotify desktop app, not the Microsoft Store version.",
+      desc: () =>
+        isLinux()
+          ? "Adds Statusify's lyrics bridge to Spicetify (install Spicetify first, from spicetify.app). A terminal shows the progress and Spotify restarts once."
+          : "Installs Spicetify if it is missing and adds Statusify's lyrics bridge. Spotify restarts once. Needs the Spotify desktop app, not the Microsoft Store version.",
       ctl: btn("Set up…", () => spotifySetupDialog(false)),
     },
+    {
+      title: "Without Spicetify",
+      desc: "While the bridge is not connected, read the song from the player itself (MPRIS) and get lyrics from LRCLIB. Browsers are never read.",
+    },
+    { full: seg([["Spotify only", "spotify"], ["Any music player", "any"], ["Off", "off"]], () => String(P().mpris ?? "spotify"), (k) => setPref("mpris", k), true) },
   ]);
+  // The MPRIS rows only mean something on Linux.
+  const spotifyRows = [...spotify.children] as HTMLElement[];
+  for (const row of spotifyRows.slice(2)) reg(row, (el) => (el.hidden = !isLinux()));
 
   // ── Updates ──
   const checkBtn = reg(btn("Check now", () => void checkNow()), (b) => {
@@ -897,7 +959,13 @@ function spotifySetupDialog(firstRun: boolean) {
   const err = h("div", "set-dialog-err");
   dialog(firstRun ? "Now connect Spotify" : "Set up Spotify lyrics", [
     h("p", "set-dialog-text", "Statusify reads what's playing, and gets the lyrics, from the Spotify desktop app through Spicetify."),
-    h("p", "set-dialog-text", "Setup installs Spicetify if it's missing and adds Statusify's lyrics bridge. A window shows its progress, and Spotify restarts once at the end. It needs the Spotify app from spotify.com, not the Microsoft Store version."),
+    h(
+      "p",
+      "set-dialog-text",
+      isLinux()
+        ? "Setup adds Statusify's lyrics bridge to Spicetify and applies it. Install Spicetify first (spicetify.app). A terminal shows the progress, and Spotify restarts once at the end. Until then Statusify reads the song from Spotify directly and gets lyrics from LRCLIB."
+        : "Setup installs Spicetify if it's missing and adds Statusify's lyrics bridge. A window shows its progress, and Spotify restarts once at the end. It needs the Spotify app from spotify.com, not the Microsoft Store version.",
+    ),
     err,
   ], [
     { text: firstRun ? "Not now" : "Cancel", kind: "ghost" },

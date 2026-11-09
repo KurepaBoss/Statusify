@@ -339,8 +339,16 @@ fn install_bridge(e: &Engine, appdata: &std::path::Path) {
 
 /// This install can replace itself: it came from Setup.exe (the uninstaller is
 /// beside the exe) and the release carries an installer with its checksums.
+#[cfg(windows)]
 fn can_self_install(update: &Value) -> bool {
     !update["setup"].is_null() && std::env::current_exe().ok().and_then(|p| p.parent().map(maint::is_installed)).unwrap_or(false)
+}
+
+/// On Linux only an AppImage replaces itself, and only when the release has
+/// one and the file can be written. Packages are the package manager's.
+#[cfg(not(windows))]
+fn can_self_install(update: &Value) -> bool {
+    !update["appimage"].is_null() && maint::running_appimage().is_some()
 }
 
 /// The update gate as the config file left it: when a check last succeeded.
@@ -558,6 +566,7 @@ impl Core {
     /// Setup.exe installs update in place: download, verify the published
     /// SHA-256, run the installer silently and quit (it relaunches us).
     /// Portable/dev builds get the release page to open instead.
+    #[cfg(windows)]
     fn install_update(&self, ctx: &Ctx) -> Result<Value, String> {
         let u = ctx.engine.core.with(|c| c.update.clone()).ok_or("No update available — check first")?;
         let url = u["url"].as_str().unwrap_or("").to_string();
@@ -578,6 +587,39 @@ impl Core {
             Ok(()) => {
                 // Same as any other quit: bank the play in progress and the window.
                 crate::shell_window::quit(ctx);
+                Ok(json!({"installed": true}))
+            }
+            Err(err) => Ok(update_failed(&err, &url)),
+        }
+    }
+
+    /// An AppImage updates in place: download the new one, verify the
+    /// published SHA-256, put it where the running file is and start it.
+    /// Anything else (a package, a build from source) gets the release page.
+    #[cfg(not(windows))]
+    fn install_update(&self, ctx: &Ctx) -> Result<Value, String> {
+        let u = ctx.engine.core.with(|c| c.update.clone()).ok_or("No update available — check first")?;
+        let url = u["url"].as_str().unwrap_or("").to_string();
+        let (Some(image), Some(sums), Some(name)) = (u["appimage"]["url"].as_str(), u["appimage"]["sums_url"].as_str(), u["appimage"]["name"].as_str()) else {
+            return Ok(json!({"installed": false, "open_url": url}));
+        };
+        let Some(current) = maint::running_appimage() else {
+            return Ok(json!({"installed": false, "open_url": url}));
+        };
+        let client = crate::lrclib::client();
+        let dest = std::env::temp_dir().join("statusify-update");
+        let res = tauri::async_runtime::block_on(maint::download_verified(&client, image, sums, name, &dest)).and_then(|path| {
+            crate::log(&format!("Update v{} downloaded and verified — replacing {}", u["tag"].as_str().unwrap_or("?"), current.display()));
+            maint::replace_appimage(&path, &current).map_err(|err| format!("could not replace the AppImage: {err}"))
+        });
+        match res {
+            Ok(()) => {
+                crate::shell_window::quit_prepare(ctx);
+                if let Err(e) = crate::features::shell::relaunch_command(&current).spawn() {
+                    crate::log(&format!("Updated, but could not start the new version: {e}"));
+                }
+                crate::log("Quitting");
+                ctx.app.exit(0);
                 Ok(json!({"installed": true}))
             }
             Err(err) => Ok(update_failed(&err, &url)),

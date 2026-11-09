@@ -24,6 +24,17 @@ pub fn setup_name(version: &str) -> String {
     format!("Statusify_{version}_x64-setup.exe")
 }
 
+/// The AppImage a release carries for this CPU (Tauri's naming). The only
+/// Linux package that can replace itself; a .deb, an .rpm or an AUR package is
+/// updated by the package manager.
+pub fn appimage_name(version: &str) -> String {
+    let arch = match std::env::consts::ARCH {
+        "x86_64" => "amd64",
+        other => other,
+    };
+    format!("Statusify_{version}_{arch}.AppImage")
+}
+
 /// The bridge and the Spicetify setup script we ship (byte-exact copies).
 pub const BRIDGE_JS: &[u8] = include_bytes!("../resources/lyrics-bridge.js");
 pub const SETUP_PS1: &[u8] = include_bytes!("../resources/setup-spicetify.ps1");
@@ -69,10 +80,17 @@ fn release_page(release: &Value, tag: &str) -> String {
 /// nothing can verify the download.
 pub fn setup_asset(release: &Value) -> Option<Value> {
     let tag = release.get("tag_name").and_then(|t| t.as_str()).unwrap_or("").trim_start_matches('v');
-    let name = setup_name(tag);
+    release_asset(release, &setup_name(tag))
+}
+
+/// The same for the AppImage (a release made before Linux packages has none).
+pub fn appimage_asset(release: &Value) -> Option<Value> {
+    let tag = release.get("tag_name").and_then(|t| t.as_str()).unwrap_or("").trim_start_matches('v');
+    release_asset(release, &appimage_name(tag))
+}
+
+fn release_asset(release: &Value, name: &str) -> Option<Value> {
     let assets = release.get("assets").and_then(|a| a.as_array())?;
-    // Only files this repository's releases serve: whatever the API answer
-    // says, the updater never fetches (and then runs) an installer from anywhere else.
     let prefix = format!("{REPO_URL}/releases/download/");
     let url = |want: &str| {
         assets
@@ -82,7 +100,7 @@ pub fn setup_asset(release: &Value) -> Option<Value> {
             .filter(|u| u.starts_with(&prefix))
             .map(str::to_string)
     };
-    Some(json!({"url": url(&name)?, "sums_url": url(SUMS_NAME)?, "name": name}))
+    Some(json!({"url": url(name)?, "sums_url": url(SUMS_NAME)?, "name": name}))
 }
 
 /// The newest stable release above `current`, with the notes of every newer
@@ -117,6 +135,7 @@ pub fn find_update(releases: &Value, current: &str) -> Option<Value> {
         "url": release_page(top, &tag),
         "changelog": notes.join("\n").trim().to_string(),
         "setup": setup_asset(top),
+        "appimage": appimage_asset(top),
     }))
 }
 
@@ -768,20 +787,63 @@ mod tests {
     }
 }
 
+/// The AppImage this process was started from, when it was and the file can
+/// be replaced (it and its folder are writable).
 #[cfg(not(windows))]
-pub fn launch_silent_update(_setup: &Path) -> std::io::Result<()> {
-    Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "Linux builds are updated using the Linux installer script"))
+pub fn running_appimage() -> Option<PathBuf> {
+    let p = PathBuf::from(std::env::var_os("APPIMAGE")?);
+    let writable = |q: &Path| {
+        use std::os::unix::ffi::OsStrExt;
+        let Ok(c) = std::ffi::CString::new(q.as_os_str().as_bytes()) else { return false };
+        // SAFETY: a NUL-terminated path, read only by access(2).
+        unsafe { access(c.as_ptr(), 2) == 0 }
+    };
+    (p.is_absolute() && p.is_file() && writable(&p) && p.parent().is_some_and(writable)).then_some(p)
 }
 
 #[cfg(not(windows))]
+extern "C" {
+    fn access(path: *const std::ffi::c_char, mode: std::ffi::c_int) -> std::ffi::c_int;
+}
+
+/// Put a downloaded, verified AppImage in the place of the running one. The
+/// new file is written beside the old one and renamed over it, so there is
+/// never half a file under the name people start; the running copy keeps the
+/// old file open until it exits.
+#[cfg(not(windows))]
+pub fn replace_appimage(new: &Path, current: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let mut staged = current.as_os_str().to_owned();
+    staged.push(".update");
+    let staged = PathBuf::from(staged);
+    let done = std::fs::copy(new, &staged)
+        .and_then(|_| std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o755)))
+        .and_then(|_| std::fs::rename(&staged, current));
+    if done.is_err() {
+        let _ = std::fs::remove_file(&staged);
+    }
+    let _ = std::fs::remove_file(new);
+    done
+}
+
+/// Run the Spicetify setup script in a terminal, so its questions and errors
+/// can be read: the user's `$TERMINAL`, else the first terminal installed.
+/// The window stays until a key is pressed.
+#[cfg(not(windows))]
 pub fn launch_repair(script: &Path, bridge: &Path) -> std::io::Result<()> {
-    // Run in a terminal so the user can see Spicetify errors.
-    let terminal = std::env::var("TERMINAL").unwrap_or_else(|_| "kitty".into());
-    std::process::Command::new(terminal).args(["-e", "bash"]).arg(script).arg(bridge).spawn().map(|_| ())
+    let (terminal, flags) = crate::platform::terminal().ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            format!("no terminal emulator was found. Run this yourself: bash '{}' '{}'", script.display(), bridge.display()),
+        )
+    })?;
+    const RUN: &str = r#"bash "$1" "$2"; code=$?; echo; if [ "$code" -eq 0 ]; then echo "Done."; else echo "The setup did not finish (exit code $code)."; fi; read -n1 -rsp "Press any key to close this window." _"#;
+    std::process::Command::new(terminal).args(flags).args(["bash", "-c", RUN, "statusify-setup"]).arg(script).arg(bridge).spawn().map(|_| ())
 }
 
 #[cfg(not(windows))]
 pub fn spotify_running() -> bool {
+    // output(), not status(): pgrep's list of process ids is not for our stdout.
     std::process::Command::new("pgrep").args(["-x", "spotify"])
-        .status().map(|s| s.success()).unwrap_or(false)
+        .output().map(|o| o.status.success()).unwrap_or(false)
 }

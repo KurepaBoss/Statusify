@@ -3,6 +3,7 @@
 // title at the bottom and a small Statusify mark (render_share_image in
 // statusify_np_extras.py), drawn on a canvas.
 
+import { call } from "../api";
 import { ellipsize, wrapText } from "./now_logic";
 
 export type ShareOpts = {
@@ -180,8 +181,15 @@ export function blobToBase64(b: Blob): Promise<string> {
   });
 }
 
+/** WebKitGTK's web clipboard does not carry images; there the app copies it (clipboard.rs). */
+export const nativeImageCopy = /Linux/i.test(navigator.userAgent);
+
 export async function copyImage(b: Blob): Promise<boolean> {
   try {
+    if (nativeImageCopy) {
+      await call("shell", "copy_image", { png: await blobToBase64(b) });
+      return true;
+    }
     await navigator.clipboard.write([new ClipboardItem({ "image/png": b })]);
     return true;
   } catch {

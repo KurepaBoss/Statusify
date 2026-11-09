@@ -1,8 +1,18 @@
 {
+  "mainBinaryName": "statusify",
   "bundle": {
     "targets": ["deb", "rpm", "appimage"],
     "linux": {
-      "deb": { "depends": ["libwebkit2gtk-4.1-0", "libayatana-appindicator3-1"] }
+      "deb": {
+        "section": "sound",
+        "depends": ["libwebkit2gtk-4.1-0", "libgtk-3-0", "libayatana-appindicator3-1", "libgtk-layer-shell0"]
+      },
+      "rpm": {
+        "depends": ["webkit2gtk4.1", "gtk3", "libayatana-appindicator-gtk3", "gtk-layer-shell"]
+      },
+      "appimage": {
+        "bundleMediaFramework": false
+      }
     }
   }
 }
