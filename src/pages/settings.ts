@@ -743,7 +743,7 @@ function build(): HTMLElement {
     note: () => String(shell.hotkey_errors?.[name] || ""),
   });
   // No Wayland application can grab a key; the compositor runs a command instead.
-  const waylandKeys = reg(h("div", "set-keys-note"), (el) => (el.parentElement!.hidden = !shell.wayland));
+  const waylandKeys = h("div", "set-keys-note");
   waylandKeys.append(
     h("p", "", "On Wayland these keys only reach Statusify while an X11 window has focus. Bind the matching command in your desktop's or compositor's shortcut settings instead; each one talks to the running Statusify:"),
     h("code", "", "statusify --next\nstatusify --skip-instrumental\nstatusify --toggle-status\nstatusify --toggle-overlay"),
@@ -756,6 +756,8 @@ function build(): HTMLElement {
     hotkeyRow("Pause Discord status", "toggle"),
     hotkeyRow("Lyrics overlay on/off", "overlay"),
   ]);
+  // Registered once the note sits in its row: reg runs the update at once.
+  reg(waylandKeys.parentElement!, (row) => (row.hidden = !shell.wayland));
 
   // ── History and privacy ──
   const bl = h("textarea", "set-textarea");

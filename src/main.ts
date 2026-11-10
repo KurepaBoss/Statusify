@@ -30,7 +30,12 @@ for (const p of PAGES) {
   sec.className = "page";
   sec.id = `page-${p.id}`;
   pages.append(sec);
-  p.page.mount(sec);
+  // One page failing to build must not leave the window blank.
+  try {
+    p.page.mount(sec);
+  } catch (e) {
+    console.error(`page ${p.id} failed to mount`, e);
+  }
 }
 
 export function select(id: string) {
