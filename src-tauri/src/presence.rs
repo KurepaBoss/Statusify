@@ -10,13 +10,14 @@
 //! markers, and counting lines the song moved past before their words reached
 //! Discord.
 //!
-//! Every frame, a clear and the paused indicator included, goes through one
+//! Every SET_ACTIVITY frame, the paused indicator included, goes through one
 //! ledger and never leaves while it is full: Discord drops what is over 5 per
-//! 20 s, and a clear that was dropped leaves a stale lyric on the profile. A
-//! pause is acted on only once it has lasted PAUSE_HOLD, so a quick
-//! pause/resume sends nothing, and only if it leaves a slot free for the
-//! resume, which would otherwise find the profile blank, with music playing,
-//! and no slot to put it back. The ledger survives a Discord reconnect.
+//! 20 s. A clear is not such a frame: the connection hangs up and dials again
+//! (discord::Update), Discord drops the closed socket's activity at once, so a
+//! clear never waits for a slot and never takes one. A pause is acted on only
+//! once it has lasted PAUSE_HOLD, so a quick pause/resume sends nothing. The
+//! paused indicator, being a frame, also leaves a slot free for the resume.
+//! The ledger survives a Discord reconnect.
 //!
 //! `Presence::tick` is pure (snapshot + clock + settings in, effects out) so
 //! it is tested headless; `run_loop` drives it against the engine.
@@ -51,10 +52,12 @@ pub const RESUME_SETTLE: Duration = Duration::from_millis(300);
 /// pause and resume (a mis-press, a Bluetooth hiccup, a bridge blip) leaves
 /// the profile alone and sends nothing, instead of a clear and a republish.
 pub const PAUSE_HOLD: Duration = Duration::from_millis(1500);
-/// Slots a pause must leave free before it clears the profile: the resume
-/// that follows can always put the presence back at once. A clear that took
-/// the last slot would leave the profile blank, with music playing, until the
-/// window freed one (up to 20 s).
+/// Slots a pause must leave free before it shows the paused indicator
+/// (show_paused_rpc): the resume that follows can always put the presence
+/// back at once. An indicator that took the last slot would leave the
+/// profile showing "Paused", with music playing, until the window freed one
+/// (up to 20 s). A plain clear takes no slot (it is a hang-up), so it needs
+/// no reserve.
 pub const PAUSE_RESERVE: usize = 1;
 /// A resume with the profile still up leaves its progress bar behind by the
 /// time the song stood still. Up to this much is left alone; past it one
@@ -344,8 +347,9 @@ enum Owed {
 
 pub struct Presence {
     fresh: bool,
-    /// When the frames of the last RATE_WINDOW were sent: every one, clears
-    /// and the paused indicator included. Survives a Discord reconnect.
+    /// When the frames of the last RATE_WINDOW were sent: every SET_ACTIVITY,
+    /// the paused indicator included (a clear is a hang-up and takes no slot).
+    /// Survives a Discord reconnect.
     rl: VecDeque<Instant>,
     last_uri: Option<String>,
     was_playing: bool,
@@ -388,8 +392,8 @@ pub struct Presence {
     cur_line: Option<String>,
     cur_seen: bool,
     rl_noted: Option<(Option<String>, UnitKey)>,
-    /// Does Discord hold a presence from us? A clear is a SET_ACTIVITY frame
-    /// too; clearing nothing would spend a slot for nothing.
+    /// Does Discord hold a presence from us? Clearing nothing would hang up
+    /// the connection for nothing.
     have_presence: bool,
 }
 
@@ -498,40 +502,38 @@ impl Presence {
         self.upcoming = None;
     }
 
-    /// Send what is owed (a clear, or the paused indicator) as soon as the
-    /// ledger has a slot for it. Every frame is counted, clears too: Discord
-    /// drops what is over the limit, and a clear that was dropped leaves a
-    /// stale lyric on the profile, which is worse than one that waits.
-    /// A pause also leaves PAUSE_RESERVE slots free, see there.
+    /// Send what is owed: a clear at once (it is a hang-up, not a frame, see
+    /// discord::Update), the paused indicator as soon as the ledger has a
+    /// slot for it and PAUSE_RESERVE more.
     fn settle_owed(&mut self, snap: &Snapshot, now: Instant, now_ms: i64, s: &Settings, out: &mut Vec<Effect>) {
         let Some(why) = self.owed else { return };
         let indicator = why == Owed::Pause && s.show_paused && snap.track.as_ref().is_some_and(|t| !t.blacklisted);
-        if !indicator && !self.have_presence {
-            // Nothing of ours is up.
+        if !indicator {
+            // A clear goes out at once: the connection hangs up instead of
+            // sending a frame (discord::Update), so it takes no slot and
+            // leaves the ledger as it was for the frame that follows.
             self.owed = None;
+            if self.have_presence {
+                out.push(Effect::Send(None));
+                self.have_presence = false;
+                out.push(Effect::Log("RPC cleared".into()));
+            }
             if why == Owed::Pause {
                 out.push(Effect::Line(String::new()));
             }
             return;
         }
-        let keep = if why == Owed::Pause { self.pause_reserve } else { 0 };
-        if self.free_slots(now) <= keep {
+        // The paused indicator is a real frame: it waits for a slot and
+        // leaves PAUSE_RESERVE free for the resume.
+        if self.free_slots(now) <= self.pause_reserve {
             return;
         }
         self.owed = None;
         self.rl.push_back(now);
-        if indicator {
-            out.push(Effect::Send(Some(build_activity(snap, &[PAUSED_TEXT.to_string()], false, s, now_ms))));
-            self.have_presence = true;
-            out.push(Effect::Log("RPC paused indicator".into()));
-        } else {
-            out.push(Effect::Send(None));
-            self.have_presence = false;
-            out.push(Effect::Log("RPC cleared".into()));
-        }
-        if why == Owed::Pause {
-            out.push(Effect::Line(String::new()));
-        }
+        out.push(Effect::Send(Some(build_activity(snap, &[PAUSED_TEXT.to_string()], false, s, now_ms))));
+        self.have_presence = true;
+        out.push(Effect::Log("RPC paused indicator".into()));
+        out.push(Effect::Line(String::new()));
     }
 
     /// The same track plays on after a pause shorter than PAUSE_HOLD. The
@@ -599,7 +601,7 @@ impl Presence {
             if self.was_playing {
                 // The pause. Nothing is sent yet: a quick pause and resume
                 // (a mis-press, a Bluetooth hiccup, a bridge blip) must not
-                // cost the two frames a clear and a republish would.
+                // cost the hang-up and the republished frame a clear would.
                 self.was_playing = false;
                 self.resume_uri = self.last_uri.clone();
                 self.pause_since = Some((now, (snap.estimated_position(now_ms) + s.offset_ms) as f64));

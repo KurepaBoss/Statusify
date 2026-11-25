@@ -48,6 +48,14 @@ pub const PIPE_PREFIX: &str = "discord-ipc-";
 /// stopped reading (a hung client, or a game holding the pipe): drop the
 /// pipe and reconnect (statusify_rpc.PIPE_TIMEOUT_S).
 pub const PIPE_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long a SET_ACTIVITY may go unanswered before the connection is
+/// dropped and redialled. Only one is ever in flight: Discord does not answer
+/// them in order. The first one after a long idle can take seconds (6.5 s
+/// seen on Linux, 2026-11-21) while a clear sent behind it is answered at
+/// once, so the slow lyric landed after the clear and stayed on the profile.
+/// Hanging up is safe: Discord drops a closed socket's activity, and the
+/// presence loop starts over from an empty screen.
+pub const ACK_TIMEOUT: Duration = Duration::from_secs(15);
 /// When to try again after a failed connect, a failed handshake or a
 /// connection that dropped (main.py _backend waited a flat 5 s / 15 s): `first`,
 /// doubling up to `cap_missing` while there is no pipe to open (opening one is
@@ -144,7 +152,15 @@ async fn open_pipe(prefix: &str) -> Option<UnixStream> {
     None
 }
 
-/// Presence updates for the connection task: Some(activity) or None to clear.
+/// Presence updates for the connection task: Some(activity), or None to clear.
+///
+/// A clear is not a SET_ACTIVITY with a null activity: the connection hangs
+/// up (once Discord has answered the frame before it) and dials again at once.
+/// Discord drops a closed socket's activity right away, and a hang-up is not
+/// a SET_ACTIVITY, so it is outside the 5-per-20-s limit: a clear never waits
+/// for a slot and can never be the frame Discord drops (2026-11-25; before,
+/// a pause during a busy verse stayed on the profile for up to 15 s while the
+/// clear waited for slots).
 pub type Update = Option<Value>;
 
 /// The connection's control and status, shared with the UI side.
@@ -227,6 +243,8 @@ enum Ended {
     Dropped,
     /// The user asked for a fresh handshake.
     Requested,
+    /// Hung up to clear the presence (see Update): dial again at once.
+    Cleared,
 }
 
 async fn timed<T>(limit: Duration, what: &str, f: impl std::future::Future<Output = std::io::Result<T>>) -> std::io::Result<T> {
@@ -235,7 +253,9 @@ async fn timed<T>(limit: Duration, what: &str, f: impl std::future::Future<Outpu
         .map_err(|_| std::io::Error::new(std::io::ErrorKind::TimedOut, format!("{what} timed out")))?
 }
 
-/// Keep a connection to Discord alive forever, sending the newest update.
+/// Keep a connection to Discord alive forever, sending the newest update,
+/// one at a time: the next goes out once Discord has answered the last
+/// (ACK_TIMEOUT); updates that come in meanwhile collapse into the newest.
 /// Nothing is replayed after a reconnect: the presence loop starts over with
 /// an empty screen the moment it sees the connection (its rate ledger is kept:
 /// Discord counts frames, not connections), and a stale replay would spend a
@@ -252,6 +272,10 @@ pub async fn run_on(link: &Link, prefix: &str, app_id: String, mut rx: mpsc::Unb
     // Failed tries since the last stable connection; what has been logged.
     let mut attempt: u32 = 0;
     let mut conn_log = ConnLog::default();
+    // A hang-up to clear does not tell the app it is disconnected (the redial
+    // takes milliseconds, and the UI would blink); if the redial fails, it
+    // is told then.
+    let mut quiet_hangup = false;
     loop {
         let mut up_since = None;
         let ended = match open_pipe(prefix).await {
@@ -277,17 +301,34 @@ pub async fn run_on(link: &Link, prefix: &str, app_id: String, mut rx: mpsc::Unb
                             link.say(&format!("RPC handshake OK  ·  {user}"));
                         }
                         status(Status::Connected(user));
-                        // Reader: drain replies; log errors; ends when the pipe dies.
+                        // Reader: drain replies; log errors; pass on the
+                        // nonce each reply answers; ends when the pipe dies.
+                        let (ack_tx, mut ack_rx) = tokio::sync::watch::channel(0u64);
                         let mut reader = tokio::spawn(async move {
                             while let Ok(v) = read_frame(&mut rd).await {
                                 if v.get("evt").and_then(|e| e.as_str()) == Some("ERROR") {
                                     crate::log(&format!("RPC error: {}", v["data"]["message"]));
                                 }
+                                if let Some(n) = v.get("nonce").and_then(|n| n.as_str()).and_then(|n| n.parse::<u64>().ok()) {
+                                    ack_tx.send_modify(|a| *a = (*a).max(n));
+                                }
                             }
                         });
                         let mut pending: Option<Update> = None;
+                        // The SET_ACTIVITY Discord has not answered yet, and
+                        // when it went out (see ACK_TIMEOUT).
+                        let mut in_flight: Option<(u64, tokio::time::Instant)> = None;
                         let ended = loop {
-                            if let Some(act) = pending.take() {
+                            if in_flight.is_some_and(|(n, _)| *ack_rx.borrow_and_update() >= n) {
+                                in_flight = None;
+                            }
+                            // A clear hangs up, but only once the frame
+                            // before it is answered: Discord must not apply
+                            // a lyric after the socket that sent it is gone.
+                            if in_flight.is_none() && matches!(pending, Some(None)) {
+                                break Ended::Cleared;
+                            }
+                            if let Some(act) = pending.take_if(|_| in_flight.is_none()) {
                                 nonce += 1;
                                 let msg = json!({"cmd": "SET_ACTIVITY",
                                     "args": {"pid": std::process::id(), "activity": act},
@@ -300,7 +341,9 @@ pub async fn run_on(link: &Link, prefix: &str, app_id: String, mut rx: mpsc::Unb
                                     }
                                     break Ended::Dropped;
                                 }
+                                in_flight = Some((nonce, tokio::time::Instant::now()));
                             }
+                            let ack_by = in_flight.map_or_else(tokio::time::Instant::now, |(_, at)| at + ACK_TIMEOUT);
                             tokio::select! {
                                 u = rx.recv() => match u {
                                     Some(mut u) => {
@@ -314,13 +357,25 @@ pub async fn run_on(link: &Link, prefix: &str, app_id: String, mut rx: mpsc::Unb
                                         return;
                                     }
                                 },
+                                a = ack_rx.changed(), if in_flight.is_some() => if a.is_err() { break Ended::Dropped },
+                                _ = tokio::time::sleep_until(ack_by), if in_flight.is_some() => {
+                                    link.say(&format!("Discord did not answer SET_ACTIVITY in {} s — reconnecting", ACK_TIMEOUT.as_secs()));
+                                    break Ended::Dropped;
+                                }
                                 _ = &mut reader => break Ended::Dropped,
                                 _ = link.reconnect.notified() => break Ended::Requested,
                             }
                         };
                         reader.abort();
+                        // The read half lives in the reader: wait until it is
+                        // dropped, so the socket is closed before the redial.
+                        let _ = reader.await;
+                        drop(wr);
                         link.connected.store(false, Ordering::Relaxed);
-                        status(Status::Disconnected);
+                        quiet_hangup = matches!(ended, Ended::Cleared);
+                        if !quiet_hangup {
+                            status(Status::Disconnected);
+                        }
                         ended
                     }
                     Ok(v) => Ended::Failed(format!("Handshake failed: {v}")),
@@ -328,6 +383,17 @@ pub async fn run_on(link: &Link, prefix: &str, app_id: String, mut rx: mpsc::Unb
                 }
             }
         };
+        if matches!(ended, Ended::Cleared) {
+            // Not a failure: no backoff, no log line, no error for the UI,
+            // and no wait in which updates would be dropped.
+            continue;
+        }
+        if quiet_hangup && up_since.is_none() {
+            // The redial after a clear did not get through: now the app
+            // has to know.
+            quiet_hangup = false;
+            status(Status::Disconnected);
+        }
         if up_since.is_some_and(|t| t.elapsed() >= link.retry.stable) {
             attempt = 0;
         }
@@ -447,7 +513,7 @@ mod tests {
         let srv = server(&p, true);
         let l = link(5000, 5000, 5000);
         let (tx, mut st_rx) = start(l, &p);
-        let (mut rd, wr) = ready(srv).await;
+        let (mut rd, mut wr) = ready(srv).await;
         assert_eq!(st_rx.recv().await, Some(true));
         assert!(l.is_connected());
         assert_eq!(l.error(), "");
@@ -456,9 +522,11 @@ mod tests {
         let f = read_frame(&mut rd).await.unwrap();
         assert_eq!(f["cmd"], "SET_ACTIVITY");
         assert_eq!(f["args"]["activity"]["state"], "old");
-        tx.send(None).unwrap();
+        // The next frame waits for Discord's answer to this one.
+        wr.write_all(&frame(OP_FRAME, &json!({"cmd": "SET_ACTIVITY", "nonce": f["nonce"]}))).await.unwrap();
+        tx.send(Some(json!({"state": "new"}))).unwrap();
         let f = read_frame(&mut rd).await.unwrap();
-        assert!(f["args"]["activity"].is_null());
+        assert_eq!(f["args"]["activity"]["state"], "new");
 
         // Discord quits: the client notices, reports it and says why.
         drop(rd);
@@ -657,5 +725,126 @@ mod tests {
         assert_eq!(&f[..4], &1u32.to_le_bytes());
         let mut cur = std::io::Cursor::new(f);
         assert_eq!(read_frame(&mut cur).await.unwrap(), json!({"a": 1}));
+    }
+}
+
+#[cfg(all(test, unix))]
+mod unix_tests {
+    use super::*;
+    use tokio::net::UnixListener;
+
+    fn link() -> &'static Link {
+        let ms = Duration::from_millis;
+        Box::leak(Box::new(Link::new(Retry { first: ms(5000), cap_missing: ms(5000), cap_other: ms(5000), stable: Duration::from_secs(10) }, ms(5000))))
+    }
+
+    /// A fake Discord on a private socket; returns the client's frames side.
+    /// The status callback sends true on Connected, false on Disconnected.
+    async fn connect(tag: &str) -> (mpsc::UnboundedSender<Update>, tokio::net::unix::OwnedReadHalf, tokio::net::unix::OwnedWriteHalf, UnixListener, mpsc::UnboundedReceiver<bool>, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!("statusify-test-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let prefix = format!("{}/ipc-", dir.display());
+        let listener = UnixListener::bind(format!("{prefix}0")).unwrap();
+        let (tx, rx) = mpsc::unbounded_channel();
+        let (st_tx, st_rx) = mpsc::unbounded_channel();
+        let l = link();
+        tokio::spawn(async move {
+            run_on(l, &prefix, "123".into(), rx, move |s| {
+                let _ = st_tx.send(matches!(s, Status::Connected(_)));
+            })
+            .await
+        });
+        let (rd, wr) = accept(&listener).await;
+        (tx, rd, wr, listener, st_rx, dir)
+    }
+
+    /// Take the client's next connection and answer its handshake.
+    async fn accept(listener: &UnixListener) -> (tokio::net::unix::OwnedReadHalf, tokio::net::unix::OwnedWriteHalf) {
+        let (sock, _) = tokio::time::timeout(Duration::from_secs(5), listener.accept()).await.expect("the client dialled").unwrap();
+        let (mut rd, mut wr) = sock.into_split();
+        let hs = read_frame(&mut rd).await.unwrap();
+        assert_eq!(hs["client_id"], "123");
+        wr.write_all(&frame(OP_FRAME, &json!({"evt": "READY", "data": {"user": {"username": "kurepa"}}}))).await.unwrap();
+        (rd, wr)
+    }
+
+    async fn answer(wr: &mut tokio::net::unix::OwnedWriteHalf, f: &Value) {
+        wr.write_all(&frame(OP_FRAME, &json!({"cmd": "SET_ACTIVITY", "nonce": f["nonce"]}))).await.unwrap();
+    }
+
+    /// The client hung up: the next read sees the end of the stream.
+    async fn hung_up(rd: &mut tokio::net::unix::OwnedReadHalf) -> bool {
+        matches!(tokio::time::timeout(Duration::from_secs(5), read_frame(rd)).await, Ok(Err(_)))
+    }
+
+    /// 2026-11-25: a clear is a hang-up (Discord drops a closed socket's
+    /// activity at once, outside the rate limit), then a quiet redial: the
+    /// app is not told it was disconnected, and the next activity goes out
+    /// on the new connection.
+    #[tokio::test]
+    async fn a_clear_hangs_up_and_redials_at_once() {
+        let (tx, mut rd, mut wr, listener, mut st_rx, dir) = connect("hangup").await;
+        assert_eq!(st_rx.recv().await, Some(true));
+        tx.send(Some(json!({"state": "line 1"}))).unwrap();
+        let f1 = read_frame(&mut rd).await.unwrap();
+        answer(&mut wr, &f1).await;
+        tx.send(None).unwrap();
+        assert!(hung_up(&mut rd).await, "a clear closes the socket, it sends no frame");
+        let (mut rd2, _wr2) = accept(&listener).await;
+        assert_eq!(st_rx.recv().await, Some(true), "the redial is announced as connected again...");
+        assert!(st_rx.try_recv().is_err(), "... and the hang-up was never announced as a disconnect");
+        tx.send(Some(json!({"state": "line 2"}))).unwrap();
+        let f2 = read_frame(&mut rd2).await.unwrap();
+        assert_eq!(f2["args"]["activity"]["state"], "line 2");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// 2026-11-21: Discord sat on a lyric for seconds and answered the clear
+    /// sent behind it first, so the lyric stuck. A clear (now a hang-up) must
+    /// still wait for the answer: Discord must not apply the lyric after the
+    /// socket that sent it is gone.
+    #[tokio::test]
+    async fn a_clear_waits_for_the_slow_answer_to_the_frame_before_it() {
+        let (tx, mut rd, mut wr, listener, _st, dir) = connect("order").await;
+        tx.send(Some(json!({"state": "line 1"}))).unwrap();
+        let f1 = read_frame(&mut rd).await.unwrap();
+        assert_eq!(f1["args"]["activity"]["state"], "line 1");
+        tx.send(Some(json!({"state": "line 2"}))).unwrap();
+        tx.send(None).unwrap();
+        // Discord is still busy with line 1: no frame, and no hang-up.
+        let early = tokio::time::timeout(Duration::from_millis(300), read_frame(&mut rd)).await;
+        assert!(early.is_err(), "sent or hung up while the last frame was unanswered: {early:?}");
+        answer(&mut wr, &f1).await;
+        // Line 2 was overtaken while waiting: only the clear happens.
+        assert!(hung_up(&mut rd).await, "line 2 must not go out");
+        let _io = accept(&listener).await;
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn an_error_reply_also_frees_the_next_frame() {
+        let (tx, mut rd, mut wr, _listener, _st, dir) = connect("err").await;
+        tx.send(Some(json!({"state": "bad"}))).unwrap();
+        let f1 = read_frame(&mut rd).await.unwrap();
+        wr.write_all(&frame(OP_FRAME, &json!({"evt": "ERROR", "data": {"message": "nope"}, "nonce": f1["nonce"]}))).await.unwrap();
+        tx.send(Some(json!({"state": "good"}))).unwrap();
+        let f2 = read_frame(&mut rd).await.unwrap();
+        assert_eq!(f2["args"]["activity"]["state"], "good");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A clear whose redial finds no Discord tells the app it is
+    /// disconnected after all.
+    #[tokio::test]
+    async fn a_clear_whose_redial_fails_reports_the_disconnect() {
+        let (tx, mut rd, _wr, listener, mut st_rx, dir) = connect("gone").await;
+        assert_eq!(st_rx.recv().await, Some(true));
+        drop(listener);
+        let _ = std::fs::remove_dir_all(&dir); // the socket file goes too
+        tx.send(None).unwrap();
+        assert!(hung_up(&mut rd).await);
+        let r = tokio::time::timeout(Duration::from_secs(5), st_rx.recv()).await.expect("told");
+        assert_eq!(r, Some(false));
     }
 }

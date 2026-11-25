@@ -83,9 +83,10 @@ impl Sim {
         }
         t
     }
-    /// The most frames (clears included) inside any 20 s window.
+    /// The most SET_ACTIVITY frames inside any 20 s window. A clear is not
+    /// one: it hangs up the connection (discord::Update).
     fn max_per_20s(&self) -> usize {
-        max_in_window(&self.sends.iter().map(|(t, _)| *t).collect::<Vec<_>>())
+        max_in_window(&self.sends.iter().filter(|(_, v)| v.is_some()).map(|(t, _)| *t).collect::<Vec<_>>())
     }
 }
 
@@ -520,13 +521,42 @@ fn a_song_that_kept_playing_through_a_blip_does_not_leave_the_bar_behind() {
 }
 
 #[test]
-fn a_pause_that_leaves_no_slot_for_the_resume_waits() {
-    // 4 of 5 slots used: a clear would take the last one, and the resume
-    // would find the profile blank, with music playing, and no slot to
-    // put it back. So the clear waits until one frees.
+fn a_pause_clears_after_the_hold_even_with_the_ledger_full() {
+    // 2026-11-25: the clear used to wait for two free slots, so a stop during
+    // a busy verse left the lyric up for up to 15 s. A clear is a hang-up
+    // now: it takes no slot and goes out when the hold is over.
     let mut sim = Sim::new();
     let mut s = snap("spotify:track:a", sheet(&[(0, "first")]), 60_000);
     let set = Settings::default();
+    let t = sim.play(0, &mut s, 0, 2000, &set);
+    assert_eq!(sim.sends.len(), 1);
+    let first = sim.sends[0].0;
+    for k in 0..4 {
+        sim.p.record_external(sim.t0 + Duration::from_millis(t + k));
+    }
+    let t2 = sim.idle(t, &mut s, 2050, 3000, &set);
+    assert_eq!(sim.sends.len(), 2);
+    let (at, a) = &sim.sends[1];
+    assert!(a.is_none());
+    assert!(*at >= t + 1500 && *at <= t + 1600, "cleared at {at}, paused at {t}");
+    // The clear spent nothing: the ledger is as full as it was, and the
+    // resume is published when the first frame's slot frees.
+    s.is_playing = true;
+    sim.play(t2, &mut s, 2050, 20_000, &set);
+    assert_eq!(sim.sends.len(), 3);
+    let (at, a) = &sim.sends[2];
+    assert!(a.is_some());
+    assert!(*at >= first + 20_000 && *at <= first + 20_100, "republished at {at}, the frame that held the slot was sent at {first}");
+}
+
+#[test]
+fn a_paused_indicator_that_leaves_no_slot_for_the_resume_waits() {
+    // The "⏸ Paused" presence is a real frame. 4 of 5 slots used: it would
+    // take the last one, and the resume would find "Paused" on the profile,
+    // with music playing, and no slot to put the song back. So it waits.
+    let mut sim = Sim::new();
+    let mut s = snap("spotify:track:a", sheet(&[(0, "first")]), 60_000);
+    let set = Settings { show_paused: true, ..Default::default() };
     let t = sim.play(0, &mut s, 0, 2000, &set);
     assert_eq!(sim.sends.len(), 1);
     let first = sim.sends[0].0;
@@ -534,17 +564,17 @@ fn a_pause_that_leaves_no_slot_for_the_resume_waits() {
         sim.p.record_external(sim.t0 + Duration::from_millis(t + k));
     }
     let t = sim.idle(t, &mut s, 2050, 17_000, &set);
-    assert_eq!(sim.sends.len(), 1, "no clear while only one slot is free");
+    assert_eq!(sim.sends.len(), 1, "no indicator while only one slot is free");
     let t = sim.idle(t, &mut s, 2050, 6000, &set);
     assert_eq!(sim.sends.len(), 2);
     let (at, a) = &sim.sends[1];
-    assert!(a.is_none());
-    assert!(*at >= first + 20_000 && *at <= first + 20_100, "cleared at {at}, the frame that held the slot was sent at {first}");
+    assert_eq!(a.as_ref().unwrap()["state"], PAUSED_TEXT);
+    assert!(*at >= first + 20_000 && *at <= first + 20_100, "indicator at {at}, the frame that held the slot was sent at {first}");
     // ... and now the resume has its slot at once.
     s.is_playing = true;
     sim.play(t, &mut s, 2050, 1000, &set);
     let (at, a) = sim.sends.last().unwrap();
-    assert!(a.is_some() && *at <= t + 350, "republished at {at}, resumed at {t}");
+    assert!(a.as_ref().is_some_and(|a| a["state"] != PAUSED_TEXT) && *at <= t + 350, "republished at {at}, resumed at {t}");
 }
 
 #[test]
@@ -555,20 +585,19 @@ fn a_pause_with_slots_to_spare_clears_after_the_hold() {
     let t = sim.play(0, &mut s, 0, 2000, &set);
     sim.p.record_external(sim.t0 + Duration::from_millis(t));
     sim.p.record_external(sim.t0 + Duration::from_millis(t + 1));
-    // 3 of 5 used: the clear leaves one for the resume
     sim.idle(t, &mut s, 2050, 2000, &set);
     assert_eq!(sim.sends.len(), 2);
     assert!(sim.sends[1].1.is_none());
 }
 
 #[test]
-fn a_pause_clear_that_is_still_waiting_for_a_slot_is_dropped_when_playback_resumes() {
-    // The ledger is full when the pause passes the hold: the clear is owed.
-    // Playback resumes before a slot frees; the clear must not fire later over
-    // the frame that replaces the profile.
+fn a_paused_indicator_still_waiting_for_a_slot_is_dropped_when_playback_resumes() {
+    // The ledger is full when the pause passes the hold: the indicator is
+    // owed. Playback resumes before a slot frees; the indicator must not
+    // fire later over the frame that replaces the profile.
     let mut sim = Sim::new();
     let mut s = snap("spotify:track:a", sheet(&[(0, "first"), (30_000, "second")]), 60_000);
-    let set = Settings::default();
+    let set = Settings { show_paused: true, ..Default::default() };
     let t = sim.play(0, &mut s, 0, 2000, &set);
     let first = sim.sends[0].0;
     for k in 0..4 {
@@ -578,28 +607,28 @@ fn a_pause_clear_that_is_still_waiting_for_a_slot_is_dropped_when_playback_resum
     assert_eq!(sim.sends.len(), 1, "nothing goes out while the ledger is full");
     s.is_playing = true;
     sim.play(t, &mut s, 2050, 25_000, &set);
-    let sent: Vec<(u64, bool)> = sim.sends.iter().map(|s| (s.0, s.1.is_some())).collect();
-    assert!(sim.sends.iter().all(|(_, a)| a.is_some()), "no clear: {sent:?}");
+    let sent: Vec<(u64, String)> = sim.sends.iter().map(|s| (s.0, s.1.as_ref().map_or("clear".into(), |a| a["state"].to_string()))).collect();
+    assert!(sim.sends.iter().all(|(_, a)| a.as_ref().is_some_and(|a| a["state"] != PAUSED_TEXT)), "no indicator: {sent:?}");
     assert_eq!(sim.sends.len(), 2, "one republish: {sent:?}");
     assert!(sim.sends[1].0 >= first + 20_000 && sim.sends[1].0 <= first + 20_100, "{sent:?}");
 }
 
 #[test]
-fn a_clear_that_waited_is_not_revived_by_the_next_quick_pause() {
-    // A pause passes the hold with one slot left (a clear needs two, so it is
-    // owed), playback resumes, and just before the republish a second, quick
-    // pause begins: the slot that frees during it must not send the first
-    // pause's clear, which would take the profile down inside the hold.
+fn a_paused_indicator_that_waited_is_not_revived_by_the_next_quick_pause() {
+    // A pause passes the hold with one slot left (the indicator needs two, so
+    // it is owed), playback resumes, and just before the republish a second,
+    // quick pause begins: the slot that frees during it must not send the
+    // first pause's indicator inside the hold.
     let mut sim = Sim::new();
     let mut s = snap("spotify:track:a", sheet(&[(0, "first"), (60_000, "second")]), 120_000);
-    let set = Settings::default();
+    let set = Settings { show_paused: true, ..Default::default() };
     let t = sim.play(0, &mut s, 0, 2000, &set);
     let first = sim.sends[0].0;
     for k in 0..3 {
         sim.p.record_external(sim.t0 + Duration::from_millis(t + k));
     }
     let t = sim.idle(t, &mut s, 2050, 17_700, &set);
-    assert_eq!(sim.sends.len(), 1, "one slot left: the clear waits for two");
+    assert_eq!(sim.sends.len(), 1, "one slot left: the indicator waits for two");
     s.is_playing = true;
     let t = sim.play(t, &mut s, 2050, 100, &set);
     // the slot frees at first + 20 s, inside this 1 s pause (the hold is 1.5 s)
@@ -607,20 +636,19 @@ fn a_clear_that_waited_is_not_revived_by_the_next_quick_pause() {
     let t = sim.idle(t, &mut s, 2200, 1000, &set);
     s.is_playing = true;
     sim.play(t, &mut s, 2200, 4000, &set);
-    let sent: Vec<(u64, bool)> = sim.sends.iter().map(|s| (s.0, s.1.is_some())).collect();
-    assert!(sim.sends.iter().all(|(_, a)| a.is_some()), "no clear in the quick pause: {sent:?}");
+    let sent: Vec<u64> = sim.sends.iter().map(|s| s.0).collect();
+    assert!(sim.sends.iter().all(|(_, a)| a.as_ref().is_some_and(|a| a["state"] != PAUSED_TEXT)), "no indicator in the quick pause: {sent:?}");
 }
 
 #[test]
-fn every_clear_waits_for_a_slot_not_only_the_pause_one() {
-    // The RPC switch and a blacklisted track clear too, and a frame over the
-    // limit is one Discord drops.
+fn every_clear_goes_out_at_once_with_the_ledger_full() {
+    // The RPC switch and a blacklisted track clear too; none of them waits
+    // for a slot (a clear is a hang-up, not a frame).
     for why in ["switch", "blacklist"] {
         let mut sim = Sim::new();
         let mut s = snap("spotify:track:a", sheet(&[(0, "first")]), 60_000);
         let on = Settings::default();
         let t = sim.play(0, &mut s, 0, 2000, &on);
-        let first = sim.sends[0].0;
         for k in 0..4 {
             sim.p.record_external(sim.t0 + Duration::from_millis(t + k));
         }
@@ -635,14 +663,14 @@ fn every_clear_waits_for_a_slot_not_only_the_pause_one() {
         assert_eq!(sim.sends.len(), 2, "{why}: {:?}", sim.sends.iter().map(|s| s.0).collect::<Vec<_>>());
         let (at, a) = &sim.sends[1];
         assert!(a.is_none());
-        assert!(*at >= first + 20_000 && *at <= first + 20_100, "{why}: cleared at {at}, held slot sent at {first}");
+        assert!(*at <= t + 50, "{why}: cleared at {at}, asked at {t}");
     }
 }
 
 #[test]
-fn a_clear_that_waits_is_dropped_when_the_next_frame_replaces_the_profile() {
-    // The switch went off with a full ledger, then on again before the clear
-    // found a slot: the clear must not fire later over the republished frame.
+fn the_switch_going_back_on_republishes_once_a_slot_frees() {
+    // Off with a full ledger clears at once; back on, the song is published
+    // when the ledger lets it, and nothing clears it again.
     let mut sim = Sim::new();
     let mut s = snap("spotify:track:a", sheet(&[(0, "first"), (40_000, "second")]), 60_000);
     let on = Settings::default();
@@ -652,26 +680,24 @@ fn a_clear_that_waits_is_dropped_when_the_next_frame_replaces_the_profile() {
         sim.p.record_external(sim.t0 + Duration::from_millis(t + k));
     }
     let t = sim.play(t, &mut s, 2000, 1000, &off);
-    // back on: the profile is replaced by the republished frame once a slot
-    // is there (the ledger is full for another 17 s)
+    assert!(sim.sends.last().unwrap().1.is_none(), "cleared at once");
+    let n = sim.sends.len();
     sim.play(t, &mut s, 3050, 30_000, &on);
     let seen: Vec<(u64, bool)> = sim.sends.iter().map(|s| (s.0, s.1.is_some())).collect();
-    assert!(sim.sends.iter().all(|(_, a)| a.is_some()), "{seen:?}");
-    assert!(sim.sends.len() >= 2, "republished: {seen:?}");
+    assert!(sim.sends[n..].iter().all(|(_, a)| a.is_some()), "{seen:?}");
+    assert!(sim.sends.len() > n, "republished: {seen:?}");
+    assert!(sim.max_per_20s() <= RATE_CALLS, "{seen:?}");
 }
 
 #[test]
-fn a_clear_owed_by_the_switch_is_still_sent_when_it_goes_back_on_while_paused() {
-    // The switch goes off with a full ledger (the clear waits for a slot) and
-    // back on while playback is paused: no frame is coming that would replace
-    // the old one, so the clear must still go out. (Found by the randomised
-    // run below.)
+fn the_switch_going_back_on_while_paused_sends_nothing_more() {
+    // Off clears at once; on again while paused: nothing is playing, so
+    // nothing is published, and nothing is left owed.
     let mut sim = Sim::new();
     let mut s = snap("spotify:track:a", sheet(&[(0, "first"), (40_000, "second")]), 60_000);
     let on = Settings::default();
     let off = Settings { enabled: false, ..Default::default() };
     let t = sim.play(0, &mut s, 0, 2000, &on);
-    let first = sim.sends[0].0;
     for k in 0..4 {
         sim.p.record_external(sim.t0 + Duration::from_millis(t + k));
     }
@@ -679,9 +705,7 @@ fn a_clear_owed_by_the_switch_is_still_sent_when_it_goes_back_on_while_paused() 
     let t = sim.idle(t, &mut s, 2550, 1000, &off);
     sim.idle(t, &mut s, 2550, 25_000, &on);
     assert_eq!(sim.sends.len(), 2, "{:?}", sim.sends.iter().map(|s| (s.0, s.1.is_some())).collect::<Vec<_>>());
-    let (at, a) = &sim.sends[1];
-    assert!(a.is_none());
-    assert!(*at >= first + 20_000 && *at <= first + 20_100, "cleared at {at}, the frame that held the slot was sent at {first}");
+    assert!(sim.sends[1].1.is_none());
 }
 
 #[test]
@@ -798,7 +822,7 @@ fn a_loop_that_was_suspended_through_a_pause_treats_it_as_a_long_one() {
 
 /// What one flapping run did.
 struct FlapRun {
-    /// When each SET_ACTIVITY went out, clears included.
+    /// When each SET_ACTIVITY went out (a clear is a hang-up, not one).
     frames: Vec<u64>,
     clears: usize,
     /// Time spent playing, more than 650 ms after the last resume, with
@@ -844,10 +868,12 @@ fn flap_run_with(reserve: Option<usize>, from: u64, cadence: u64, end_playing: b
         let n = sim.sends.len();
         sim.at(t, &mut s, pos, set);
         for (_, v) in &sim.sends[n..] {
-            frames.push(t);
             match v {
                 Some(a) => {
-                    up = true;
+                    frames.push(t);
+                    // The paused indicator is no song on the profile: right
+                    // while paused, blank while playing.
+                    up = a["state"] != PAUSED_TEXT;
                     last_start = a["timestamps"]["start"].as_i64();
                 }
                 None => {
@@ -877,8 +903,9 @@ fn flap_run_with(reserve: Option<usize>, from: u64, cadence: u64, end_playing: b
 }
 
 /// The slowest a profile may take to end right after the last change: a
-/// clear that has to leave a slot waits for two frames of the window to
-/// expire, so at worst the window and the hold.
+/// paused indicator that has to leave a slot waits for two frames of the
+/// window to expire, so at worst the window and the hold. (A clear is due
+/// after the hold alone; a resume waits for one slot.)
 const FLAP_BOUND_MS: u64 = 20_000 + 1_500;
 
 /// The worst of a cadence/ending over several phases of the song.
@@ -897,15 +924,14 @@ struct FlapRow {
 /// A song with a new line every 4 s, so lyric frames compete with the pause
 /// frames for the slots; each case runs at several phases of the song (the
 /// ledger is in a different state when the last change comes).
-fn flap_sweep(reserve: Option<usize>, cadences: &[u64]) -> Vec<FlapRow> {
+fn flap_sweep(reserve: Option<usize>, cadences: &[u64], set: &Settings) -> Vec<FlapRow> {
     let l = many_lines(150, 4000);
-    let set = Settings::default();
     let mut rows = vec![];
     for &cadence in cadences {
         for end_playing in [true, false] {
             let mut row = FlapRow { cadence, end_playing, ..Default::default() };
             for from in [3000u64, 4300, 6100, 8900, 12_700] {
-                let r = flap_run_with(reserve, from, cadence, end_playing, &l, &set);
+                let r = flap_run_with(reserve, from, cadence, end_playing, &l, set);
                 row.max_frames_total = row.max_frames_total.max(r.frames.len());
                 row.max_clears = row.max_clears.max(r.clears);
                 row.most_in_20s = row.most_in_20s.max(max_in_window(&r.frames));
@@ -921,9 +947,10 @@ fn flap_sweep(reserve: Option<usize>, cadences: &[u64]) -> Vec<FlapRow> {
     rows
 }
 
-fn print_row(r: &FlapRow, reserve: usize) {
+fn print_row(r: &FlapRow, reserve: usize, set: &Settings) {
     eprintln!(
-        "reserve {reserve}  cadence {:4} ms, ends {:7}: frames <= {:2} (clears <= {})  most in 20 s {}  blank while playing {:5} ms  right after the last change <= {}",
+        "{}reserve {reserve}  cadence {:4} ms, ends {:7}: frames <= {:2} (clears <= {})  most in 20 s {}  blank while playing {:5} ms  right after the last change <= {}",
+        if set.show_paused { "indicator  " } else { "" },
         r.cadence,
         if r.end_playing { "playing" } else { "paused" },
         r.max_frames_total,
@@ -938,25 +965,42 @@ const FLAP_CADENCES: [u64; 7] = [300, 500, 1000, 1500, 1600, 2000, 3000];
 
 #[test]
 fn pause_resume_flapping_stays_inside_the_budget_and_ends_right() {
-    // (the app as shipped: whatever Presence::new gives)
-    for r in flap_sweep(None, &FLAP_CADENCES) {
-        print_row(&r, PAUSE_RESERVE);
-        let name = format!("cadence {} ms, ends {}", r.cadence, if r.end_playing { "playing" } else { "paused" });
+    // (the app as shipped: whatever Presence::new gives), with and without
+    // the paused indicator
+    for set in [Settings::default(), Settings { show_paused: true, ..Default::default() }] {
+    for r in flap_sweep(None, &FLAP_CADENCES, &set) {
+        print_row(&r, PAUSE_RESERVE, &set);
+        let name = format!("indicator {}, cadence {} ms, ends {}", set.show_paused, r.cadence, if r.end_playing { "playing" } else { "paused" });
         assert!(r.most_in_20s <= RATE_CALLS, "{name}: more than 5 frames in 20 s");
-        assert_eq!(r.blank_playing_ms, 0, "{name}: the profile was blank while music played");
+        if set.show_paused {
+            assert_eq!(r.blank_playing_ms, 0, "{name}: the profile was blank while music played");
+        } else {
+            // The price of a clear that never waits: a resume needs a frame,
+            // and a minute of pausing and resuming every few seconds uses
+            // them up, so a resume can wait for a slot with the profile
+            // blank. Bounded, and gone once play is steady.
+            assert!(r.blank_playing_ms <= 10_000, "{name}: blank for {} ms while music played", r.blank_playing_ms);
+        }
         assert!(!r.never_right, "{name}: never ended right");
         assert!(r.right_after_ms <= FLAP_BOUND_MS, "{name}: took {} ms to end right", r.right_after_ms);
+        if !set.show_paused && !r.end_playing {
+            // A plain clear waits for nothing but the hold.
+            assert!(r.right_after_ms <= PAUSE_HOLD.as_millis() as u64 + 100, "{name}: cleared {} ms after the pause", r.right_after_ms);
+        }
+    }
     }
 }
 
 #[test]
 fn without_the_reserve_a_flapping_pause_leaves_the_profile_blank_while_music_plays() {
-    // The reserve is what makes the test above pass: a clear that takes the
-    // last slot leaves the resume without one. (The budget itself holds either
-    // way: every frame is counted.)
-    let rows = flap_sweep(Some(0), &[1600, 2000, 3000]);
+    // The reserve is what makes the test above pass with the paused
+    // indicator: an indicator that takes the last slot leaves the resume
+    // without one. (The budget itself holds either way: every frame is
+    // counted.)
+    let set = Settings { show_paused: true, ..Default::default() };
+    let rows = flap_sweep(Some(0), &[1600, 2000, 3000], &set);
     for r in &rows {
-        print_row(r, 0);
+        print_row(r, 0, &set);
         assert!(r.most_in_20s <= RATE_CALLS, "{}: the budget holds without the reserve too", r.cadence);
     }
     assert!(
@@ -969,9 +1013,11 @@ fn without_the_reserve_a_flapping_pause_leaves_the_profile_blank_while_music_pla
 #[test]
 #[ignore = "report"]
 fn report_flapping() {
-    for reserve in [PAUSE_RESERVE, 0] {
-        for r in flap_sweep(Some(reserve), &FLAP_CADENCES) {
-            print_row(&r, reserve);
+    for set in [Settings::default(), Settings { show_paused: true, ..Default::default() }] {
+        for reserve in [PAUSE_RESERVE, 0] {
+            for r in flap_sweep(Some(reserve), &FLAP_CADENCES, &set) {
+                print_row(&r, reserve, &set);
+            }
         }
     }
 }
@@ -1170,6 +1216,45 @@ fn random_pausing_skipping_seeking_hangups_and_switching_never_break_the_budget_
     let first = std::env::var("STATUSIFY_STRESS_FIRST").ok().and_then(|v| v.parse().ok()).unwrap_or(1u64);
     for seed in first..first + seeds {
         stress_run(seed);
+    }
+}
+
+/// One stop and resume in the middle of a song: how long the profile stays
+/// up after the stop, and how long it is blank after the resume. Clears are
+/// hang-ups (no slot), so the resume may wait for a slot the lyrics used.
+/// `cargo test --release --lib report_stop_and_resume -- --ignored --nocapture`
+#[test]
+#[ignore = "report"]
+fn report_stop_and_resume() {
+    let set = Settings::default();
+    for every in [1500i64, 2500, 4000, 8000] {
+        let l = many_lines(300, every);
+        for away in [2000u64, 5000, 10_000, 30_000] {
+            let (mut clears, mut blanks) = (vec![], vec![]);
+            for k in 0..60u64 {
+                let mut sim = Sim::new();
+                let mut s = snap("spotify:track:a", l.clone(), 600_000);
+                let pause_at = 60_000 + k * 337;
+                let t = sim.play(0, &mut s, 0, pause_at, &set);
+                let n = sim.sends.len();
+                let t2 = sim.idle(t, &mut s, t as i64, away, &set);
+                clears.push(sim.sends[n..].iter().find(|(_, v)| v.is_none()).map_or(99_999, |(at, _)| at - t));
+                let n = sim.sends.len();
+                s.is_playing = true;
+                sim.play(t2, &mut s, t as i64, 25_000, &set);
+                blanks.push(sim.sends[n..].iter().find(|(_, v)| v.is_some()).map_or(99_999, |(at, _)| at - t2));
+            }
+            clears.sort();
+            blanks.sort();
+            let q = |v: &Vec<u64>, p: usize| v[(v.len() * p / 100).min(v.len() - 1)];
+            eprintln!(
+                "a line every {every:5} ms, stopped {away:6} ms: stop -> clear max {} ms | resume -> lyric p50 {} ms  p95 {} ms  max {} ms",
+                q(&clears, 100),
+                q(&blanks, 50),
+                q(&blanks, 95),
+                q(&blanks, 100)
+            );
+        }
     }
 }
 
