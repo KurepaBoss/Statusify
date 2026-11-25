@@ -41,7 +41,13 @@ Version 3 is a rewrite in Rust and [Tauri](https://tauri.app). It replaces the P
 
 **Status text is yours to lay out.** **Settings → Discord → Status text** has ready-made layouts (a note before the lyric, the lyric in quotes, the artist first, the lyric on the first line) and two fields to write your own with `{title}`, `{artist}`, `{album}` and `{lyric}`, with a preview of the result. The lyric is shortened to fit Discord's 128 characters, not the rest of your layout.
 
+**Your status goes away when you stop.** Pause or stop the music and your Discord status is gone a second and a half later. Before, the clear had to wait its turn under Discord's limit of five updates every 20 seconds, so stopping during a busy verse could leave the last lyric up for 15 seconds. Statusify now clears it by closing its connection to Discord and reconnecting at once, which Discord acts on right away and doesn't count against the limit. A pause shorter than a second and a half still changes nothing.
+
+**The Delay stepper reads the way it works.** **+** now shows the lyrics *later* and **−** *earlier*, as a delay should (it used to be the other way round). Delays and per-song offsets you've already saved are flipped once when you update, so every song keeps the timing you gave it.
+
 **A new logo.** Two quotation marks, the first one already sung.
+
+**Fixed:** after you played and stopped a song quickly, the old lyric could come back and stay on your status, because Discord sometimes answers one update after the next one. Statusify now sends an update only once Discord has answered the last.
 
 **Fixed on Linux:** an install started at login no longer skipped the display setup the launcher did (the choice is now made inside the app); *Set up…* opens the terminal you have instead of assuming kitty; *Copy image* (a lyric card, the Wrapped card) puts the image on the clipboard; *Start at login* is called that; a process list no longer leaks into the terminal Statusify was started from.
 
@@ -56,7 +62,7 @@ Notes for v3.0.0 and earlier are on the [Releases page](https://github.com/Kurep
 - 🔗 **Title linked to Spotify**, an optional *Listen on Spotify* button (Discord hides it from you), the album cover as the activity image and the album as its hover text.
 - 🎸 **Instrumental breaks** show text of your own choosing instead of a blank line, and an optional *Paused* status stays up while you pause.
 - 📚 **Three lyric sources**, tried in order: the Spicy Lyrics API, then Spotify's own lyrics, then [LRCLIB](https://lrclib.net). LRCLIB starts two and a half seconds into a song that still has no lyrics, so a slow source never leaves you without. Lyrics you've heard before load instantly from a local cache, and lyrics you pick by hand are pinned to the song.
-- ⏱️ **Timing offsets.** A global delay and a per-song offset (up to 5 seconds either way) for songs whose lyrics run early or late.
+- ⏱️ **Timing offsets.** A global delay and a per-song offset (up to 5 seconds either way) for songs whose lyrics run early or late: **+** shows them later, **−** earlier.
 - 🚫 **Blacklist.** Songs whose artist or title contains one of your terms never reach Discord.
 - ✏️ **Status templates.** Choose what the two lines of your status say, from ready-made layouts or your own with `{title}`, `{artist}`, `{album}` and `{lyric}`.
 - 🎭 **App profiles.** Save several Discord Application IDs and switch between them without a restart.
@@ -222,9 +228,9 @@ The Microsoft WebView2 engine keeps its own browser cache separately, under `%LO
 
 **No lyrics on one song.** The Spicy Lyrics API and Spotify have none, and LRCLIB found no match either. Try **⋯ → Wrong lyrics? Search…** on the Lyrics page. Even then your status still shows the title, artist and cover.
 
-**Lyrics are early or late.** Use the **Delay** stepper on the Lyrics page. It shifts the song that's playing by 0.1 s a click; hold Shift to change the delay for every song. **Settings → Lyrics → Offset for this track** does the same in 250 ms steps.
+**Lyrics are early or late.** Use the **Delay** stepper on the Lyrics page: lyrics too early, press **+** (they come later); too late, press **−** (they come earlier). It shifts the song that's playing by 0.1 s a click; hold Shift to change the delay for every song, and double-click the value to reset it. **Settings → Lyrics → Offset for this track** does the same in 250 ms steps.
 
-**Some lines never reach Discord.** Discord allows five status updates every 20 seconds, and a very fast verse can outrun that even with planning. The bottom of the Lyrics page counts *lines dropped* and shows a *Rate limited* countdown while a line is waiting.
+**Some lines never reach Discord.** Discord allows five status updates every 20 seconds, and a very fast verse can outrun that even with planning. The bottom of the Lyrics page counts *lines dropped* and shows a *Rate limited* countdown while a line is waiting. The same limit is why, after a stop of only a few seconds in a fast verse, the lyric can take a few seconds to come back when you press play.
 
 **The status stopped updating.** **Settings → Discord → Reconnect**. Statusify also reconnects by itself when Discord restarts.
 
