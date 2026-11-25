@@ -161,7 +161,7 @@ function karaokeFrame() {
   raf = 0;
   const s = snapshot();
   if (!s || !scene?.syl || !s.is_playing) return;
-  const pos = position(s) + lyricOffset(s.extras, s.track?.uri);
+  const pos = position(s) - lyricOffset(s.extras, s.track?.uri);
   fill(pos);
   if (pos < scene.end) raf = requestAnimationFrame(karaokeFrame);
 }
@@ -221,7 +221,7 @@ function step(): number {
   root.classList.toggle("noanim", !anim);
   applyLayout(s);
 
-  const pos = position(s) + lyricOffset(s.extras, s.track?.uri);
+  const pos = position(s) - lyricOffset(s.extras, s.track?.uri);
   const rev = Number(w.timing_rev) || 0;
   ensureTiming(s.track?.uri, rev);
   const synced: L[] = syncedLines(s, rev);

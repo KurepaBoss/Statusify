@@ -604,7 +604,7 @@ impl Presence {
                 // cost the hang-up and the republished frame a clear would.
                 self.was_playing = false;
                 self.resume_uri = self.last_uri.clone();
-                self.pause_since = Some((now, (snap.estimated_position(now_ms) + s.offset_ms) as f64));
+                self.pause_since = Some((now, (snap.estimated_position(now_ms) - s.offset_ms) as f64));
             }
             if self.pause_since.is_some_and(|(t, _)| now.saturating_duration_since(t) >= PAUSE_HOLD) {
                 self.pause_since = None;
@@ -626,7 +626,7 @@ impl Presence {
             Some(d) if d >= PAUSE_HOLD => self.reset_track_state(),
             Some(d) if self.last_uri.as_deref() == Some(track.uri.as_str()) => {
                 let at_pause = paused.map_or(0.0, |(_, p)| p);
-                let moved = ((snap.estimated_position(now_ms) + s.offset_ms) as f64 - at_pause).max(0.0);
+                let moved = ((snap.estimated_position(now_ms) - s.offset_ms) as f64 - at_pause).max(0.0);
                 self.resumed_quickly(d, Duration::from_millis(moved as u64), now);
             }
             _ => {}
@@ -674,7 +674,7 @@ impl Presence {
             self.upcoming = None;
         }
 
-        let pos = (snap.estimated_position(now_ms) + s.offset_ms) as f64;
+        let pos = (snap.estimated_position(now_ms) - s.offset_ms) as f64;
         let since_anchor = now.saturating_duration_since(self.plan_anchor.1).as_secs_f64() * 1000.0;
         let jumped = self.plan_src.is_some() && (pos - self.plan_anchor.0 - since_anchor).abs() > PLAN_DRIFT_MS;
         if jumped {

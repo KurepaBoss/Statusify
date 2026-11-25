@@ -420,7 +420,7 @@ function highlightActive() {
   const d = detail;
   if (!d || !lyEls.length || !snap?.track || d.track_uri !== snap.track.uri || !d.synced.length) return;
   const off = Number(snap.extras?.core?.track_offset_ms ?? 0) || 0;
-  const pos = position(snap) + off;
+  const pos = position(snap) - off; // the offset is a delay: + = later
   let idx = 0;
   for (let i = 0; i < d.synced.length; i++) {
     if (d.synced[i].startMs <= pos) idx = i;

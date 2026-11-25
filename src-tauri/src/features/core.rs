@@ -81,7 +81,7 @@ fn current_gap(s: &Snapshot, offset_ms: i64, now: i64) -> Option<(i64, i64)> {
     if s.lyrics.mode != "synced" || s.track.is_none() {
         return None;
     }
-    let pos = s.estimated_position(now) + offset_ms;
+    let pos = s.estimated_position(now) - offset_ms;
     instrumental_gaps(&s.lyrics.synced, s.duration_ms)
         .into_iter()
         .find(|g| g.start_ms <= pos && pos < g.end_ms)
@@ -95,7 +95,7 @@ pub fn state_json(e: &Engine, cfg: &Config) -> Value {
     let inst = Instant::now();
     let uri = snap.track.as_ref().map(|t| t.uri.clone()).unwrap_or_default();
     let offset = e.offset_ms();
-    let (line, next_line) = select_line(&snap.lyrics, snap.estimated_position(now) + offset, snap.duration_ms);
+    let (line, next_line) = select_line(&snap.lyrics, snap.estimated_position(now) - offset, snap.duration_ms);
     let is_song = !uri.is_empty() && cfg.get("offsets", &offset_key(&uri)).is_some_and(|v| !v.is_empty());
     let gap = current_gap(&snap, offset, now);
     let play = play_info(&snap, now);
@@ -172,6 +172,33 @@ pub fn migrate_offset_keys(cfg: &Config) -> usize {
         cfg.remove("offsets", k);
     }
     bad.len()
+}
+
+/// Until 3.1.0 a positive offset showed the lyrics *earlier* (the position
+/// plus the offset); now it is a delay, + = later, as "lyric_delay_ms" and the
+/// "Delay" stepper always said. Flip what was saved, once, so every offset
+/// keeps doing what it did. Returns how many values were flipped.
+pub const OFFSET_SIGN_KEY: &str = "offset_sign";
+pub const OFFSET_SIGN_DELAY: &str = "delay";
+
+pub fn migrate_offset_sign(cfg: &Config) -> usize {
+    if cfg.get("preferences", OFFSET_SIGN_KEY).is_some_and(|v| v.trim() == OFFSET_SIGN_DELAY) {
+        return 0;
+    }
+    let flip = |v: &str| v.trim().parse::<i64>().ok().filter(|n| *n != 0).map(|n| (-n).to_string());
+    let mut n = 0;
+    if let Some(v) = cfg.get("preferences", "lyric_delay_ms").as_deref().and_then(flip) {
+        cfg.set("preferences", "lyric_delay_ms", &v);
+        n += 1;
+    }
+    for (k, v) in cfg.section("offsets") {
+        if let Some(v) = flip(&v) {
+            cfg.set("offsets", &k, &v);
+            n += 1;
+        }
+    }
+    cfg.set("preferences", OFFSET_SIGN_KEY, OFFSET_SIGN_DELAY);
+    n
 }
 
 /// Every action that needs no Tauri handle.
@@ -663,6 +690,10 @@ impl Feature for Core {
         if n > 0 {
             crate::log(&format!("Cleared {n} unreadable per-track offset(s) from statusify.cfg"));
         }
+        let n = migrate_offset_sign(&ctx.config);
+        if n > 0 {
+            crate::log(&format!("Lyric offsets now mean a delay (+ = later): flipped {n} saved value(s) so they work as before"));
+        }
         // Core is not held in an Arc by the registry's trait object, so the
         // ticker owns its own handle to the shared runtime state.
         let me = Arc::new(Core { rt: Mutex::new(Runtime::default()) });
@@ -968,6 +999,26 @@ mod tests {
         let c = Config::open(&dir);
         assert_eq!(migrate_offset_keys(&c), 1);
         assert_eq!(c.section("offsets"), vec![("abc".to_string(), "100".to_string())]);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn saved_offsets_flip_sign_once_so_they_keep_working() {
+        // Before 3.1.0, +300 showed the lyrics 0.3 s earlier; now + is later.
+        let dir = std::env::temp_dir().join(format!("statusify-core-sign-{}", rand()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("statusify.cfg"), "[preferences]\nlyric_delay_ms = 120\n[offsets]\nabc = 300\ndef = -250\nzero = 0\nbad = nope\n").unwrap();
+        let c = Config::open(&dir);
+        assert_eq!(migrate_offset_sign(&c), 3);
+        assert_eq!(c.get_i64("preferences", "lyric_delay_ms", 0), -120);
+        assert_eq!(c.get("offsets", "abc").as_deref(), Some("-300"));
+        assert_eq!(c.get("offsets", "def").as_deref(), Some("250"));
+        assert_eq!(c.get("offsets", "zero").as_deref(), Some("0"));
+        assert_eq!(c.get("offsets", "bad").as_deref(), Some("nope"));
+        // Once only: a restart must not flip them back.
+        assert_eq!(migrate_offset_sign(&c), 0);
+        assert_eq!(Config::open(&dir).get("offsets", "abc").as_deref(), Some("-300"));
+        assert_eq!(migrate_offset_sign(&Config::open(&dir)), 0);
         let _ = std::fs::remove_dir_all(dir);
     }
 

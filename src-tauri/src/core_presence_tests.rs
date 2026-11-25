@@ -207,12 +207,21 @@ fn instrumental_gap_shows_the_marker_and_the_hook_returns() {
 
 #[test]
 fn per_track_offset_moves_the_lyrics() {
+    // The offset is a delay: minus shows the lines earlier ...
     let mut sim = Sim::new();
     let mut s = snap("spotify:track:a", sheet(&[(0, "first"), (8000, "second")]), 30000);
-    let set = Settings { offset_ms: 2000, ..Default::default() };
+    let set = Settings { offset_ms: -2000, ..Default::default() };
     sim.play(0, &mut s, 0, 7000, &set);
     let i = sim.states().iter().position(|x| x == "second").expect("second line sent");
     assert!(sim.sends.iter().filter(|(_, v)| v.is_some()).nth(i).unwrap().0 <= 6100);
+    // ... plus shows them later.
+    let mut sim = Sim::new();
+    let mut s = snap("spotify:track:a", sheet(&[(0, "first"), (8000, "second")]), 30000);
+    let set = Settings { offset_ms: 2000, ..Default::default() };
+    sim.play(0, &mut s, 0, 9500, &set);
+    assert!(!sim.states().iter().any(|x| x == "second"), "second line sent before 8 s + 2 s: {:?}", sim.states());
+    sim.play(9550, &mut s, 9550, 2000, &set);
+    assert!(sim.states().iter().any(|x| x == "second"), "second line never sent: {:?}", sim.states());
 }
 
 #[test]

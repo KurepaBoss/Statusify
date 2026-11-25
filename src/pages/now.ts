@@ -50,7 +50,7 @@ const TEMPLATE = `
     </div>
     <div class="np-ctl">
       <div class="np-delay"><span class="lab" data-k="delay_lbl">Delay</span>
-        <div class="np-chip"><button data-k="dec" title="Lyrics 0.1 s later (Shift: every song)">${icon("minus")}</button><span class="val" data-k="delay" title="Double-click: reset">0.0s</span><button data-k="inc" title="Lyrics 0.1 s earlier (Shift: every song)">${icon("plus")}</button></div></div>
+        <div class="np-chip"><button data-k="dec" title="Lyrics 0.1 s earlier (Shift: every song)">${icon("minus")}</button><span class="val" data-k="delay" title="Double-click: reset">0.0s</span><button data-k="inc" title="Lyrics 0.1 s later (Shift: every song)">${icon("plus")}</button></div></div>
       <div class="np-acts">
         <button class="act" data-k="copy" title="Copy the current line (Ctrl+C)">Copy</button>
         <button class="act" data-k="top" title="Keep above other windows (Ctrl+T)">On top</button>
@@ -711,8 +711,8 @@ function tick(ts: number) {
   }
   setText(elTot, dur ? L.fmtTime(dur) : "--:--");
 
-  // The sheet follows position + offset.
-  const t = pos + offsetMs();
+  // The sheet follows position - offset (the offset is a delay: + = later).
+  const t = pos - offsetMs();
   const idx = cur.kind === "synced" ? L.planIndex(cur.t0s, t) : cur.kind === "plain" ? L.plainIndex(cur.n, t, dur) : 0;
   if (idx !== sheet.focus) sheet.applyFocus(idx, { now: nowS() });
   const tr = tier();
@@ -926,11 +926,11 @@ export function mount(root: HTMLElement) {
   });
   np.addEventListener("np-panel", () => snap && renderFooter(snap));
   sheet.onSeekRow = (i, row) => {
-    // The sheet shows position + offset, so land on the line's start.
+    // The sheet shows position - offset, so land on the line's start.
     const start = row.kind === "intro" ? 0 : row.t0;
     void i;
     sheet.followNow();
-    void seekTo(Math.max(0, start - offsetMs() + 40));
+    void seekTo(Math.max(0, start + offsetMs() + 40));
   };
   np.addEventListener("click", onClick);
   np.addEventListener("contextmenu", (e) => {

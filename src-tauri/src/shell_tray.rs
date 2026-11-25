@@ -97,7 +97,7 @@ pub fn tooltip_lyric(lyrics: &crate::lyrics::Lyrics, pos_ms: i64, duration_ms: i
 fn tooltip_now(ctx: &Ctx) -> String {
     let s = ctx.engine.snapshot();
     let Some(t) = &s.track else { return tray_tooltip("", "", "", false, 127) };
-    let pos = s.estimated_position(crate::state::now_ms()) + lyric_offset_ms(ctx, &t.uri);
+    let pos = s.estimated_position(crate::state::now_ms()) - lyric_offset_ms(ctx, &t.uri);
     let core = s.extras.get("core");
     let text = |k: &str| core.and_then(|c| c.get(k)).and_then(|v| v.as_str()).unwrap_or("").to_string();
     // Instrumental, blacklisted or lyric-less: whatever the presence loop shows.

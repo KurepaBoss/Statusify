@@ -205,7 +205,7 @@ function paint(s: Snapshot) {
   toggleBtn.classList.toggle("playing", s.is_playing);
 
   const synced = (s.lyrics.synced ?? []) as L[];
-  const text = miniLyric(title, s.lyrics.mode, synced, s.lyrics.plain ?? [], position(s) + lyricOffset(s.extras, t?.uri), s.duration_ms, {
+  const text = miniLyric(title, s.lyrics.mode, synced, s.lyrics.plain ?? [], position(s) - lyricOffset(s.extras, t?.uri), s.duration_ms, {
     paused: !s.is_playing,
     blacklisted: !!t?.blacklisted,
     instrumental: !!s.extras?.core?.in_instrumental,
