@@ -18,6 +18,7 @@ mod shell_hotkeys;
 mod shell_tray;
 mod shell_window;
 mod state;
+mod ytmusic;
 #[cfg(windows)]
 mod autostart;
 #[cfg(not(windows))]

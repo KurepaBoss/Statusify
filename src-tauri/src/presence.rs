@@ -74,6 +74,7 @@ pub const SEEK_BURST: Duration = Duration::from_millis(2000);
 pub const SEEK_SETTLE: Duration = Duration::from_millis(500);
 pub const DEFAULT_INSTRUMENTAL: &str = "🎵 ─ ─ ─ ─ ─ ─ ─ ─ ─ 🎵";
 pub const LISTEN_LABEL: &str = "Listen on Spotify";
+pub const LISTEN_LABEL_YT: &str = "Listen on YouTube Music";
 pub const PAUSED_TEXT: &str = "\u{23f8} Paused";
 
 /// What the member list shows after "Listening to": the song (DETAILS) or
@@ -183,6 +184,9 @@ impl Settings {
 }
 
 pub fn track_url(uri: &str) -> Option<String> {
+    if let Some(id) = uri.strip_prefix(crate::ytmusic::URI) {
+        return Some(format!("https://music.youtube.com/watch?v={id}"));
+    }
     uri.strip_prefix("spotify:track:").map(|id| format!("https://open.spotify.com/track/{id}"))
 }
 
@@ -240,7 +244,7 @@ pub fn activity(a: &ActivityInput, s: &Settings, now_ms: i64) -> Value {
     }
     // Buttons ride in the same payload: free against the rate budget.
     if let (true, Some(url)) = (s.listen_button, &page) {
-        act["buttons"] = json!([{"label": cut(LISTEN_LABEL, 32), "url": url}]);
+        act["buttons"] = json!([{"label": if a.uri.starts_with(crate::ytmusic::URI) { LISTEN_LABEL_YT } else { LISTEN_LABEL }, "url": url}]);
     }
     act["state"] = json!(if s.state_template == DEFAULT_STATE_TEMPLATE {
         if f.is_empty() { "— ".to_string() } else { cut(&lyric, MAX_STATE) }

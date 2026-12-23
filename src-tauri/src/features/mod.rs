@@ -21,6 +21,7 @@ pub mod settings;
 pub mod shell;
 pub mod translate;
 pub mod windows;
+pub mod ytmusic;
 
 pub struct Ctx {
     pub engine: Arc<Engine>,
@@ -64,5 +65,6 @@ pub fn all() -> Vec<Arc<dyn Feature>> {
         Arc::new(shell::Shell::default()),
         Arc::new(translate::Translate::default()),
         Arc::new(windows::Windows::default()),
+        Arc::new(ytmusic::YtMusic),
     ]
 }

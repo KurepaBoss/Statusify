@@ -409,6 +409,7 @@ function renderFooter(s: Snapshot) {
   actBtns.overlay.classList.toggle("on", !!ex("windows")?.overlay);
 
   q(".sp").classList.toggle("on", lv);
+  setText(q(".sp"), s.track?.uri.startsWith("ytmusic:") ? "YouTube Music" : "Spotify");
   q(".dc").classList.toggle("on", !!s.discord_user);
   q(".dc").title = s.discord_user ? `Connected as ${s.discord_user}` : "Not connected";
   const sleep: string = ex("core")?.sleep_label || "";
