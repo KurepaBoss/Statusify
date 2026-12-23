@@ -1,9 +1,9 @@
 <div align="center">
   <img src="docs/logo.png" width="128" alt="The Statusify logo" />
-  <h1>Statusify v3.0.0</h1>
+  <h1>Statusify v3.0.1</h1>
   <p><strong>Synced Spotify lyrics on your Discord status. Free and open source, for Windows, with beta Linux support.</strong></p>
 
-  ![Statusify v3.0.0](https://img.shields.io/badge/Statusify-v3.0.0-brightgreen?style=for-the-badge)
+  ![Statusify v3.0.1](https://img.shields.io/badge/Statusify-v3.0.1-brightgreen?style=for-the-badge)
   ![Platform: Windows 10/11](https://img.shields.io/badge/Platform-Windows%2010%2F11-0078d6?style=for-the-badge)
   ![Linux: beta](https://img.shields.io/badge/Linux-beta-fcc624?style=for-the-badge&logo=linux&logoColor=black)
   ![License: MIT](https://img.shields.io/badge/License-MIT-yellow?style=for-the-badge)
@@ -31,24 +31,15 @@ Version 3 is a rewrite in Rust and [Tauri](https://tauri.app). It replaces the P
 
 ---
 
-## 🆕 What's New in v3.0.0
+## 🆕 What's New in v3.0.1
 
-**Rewritten in Rust and Tauri.** The Python app is retired and stays on the [python-legacy branch](https://github.com/KurepaBoss/Statusify/tree/python-legacy). The window now runs on the system's WebView2 with GPU-composited animation instead of a canvas redrawn in software, so the interface is much faster and the whole app is roughly 10-12 MB.
+**Connecting Spotify works on a fresh PC.** In v3.0.0, **Set up (restarts Spotify)** could stop with *Spicetify reported an error* or *the bridge isn't inside Spotify yet*, and trying again didn't help. It happened if you had never used Spicetify before, and after every Spotify update. If you got stuck there, install this version and press **Settings → Spotify lyrics → Set up…** once more. Your settings and history stay.
 
-**A faster, steadier Spotify to Discord bridge.** The chain from Statusify hearing about a change to the update reaching Discord was timed on the development PC, with a stand-in for Spotify and one for Discord's pipe, so Discord's own delay is not in these numbers. They compare against the first build of version 3; the Python app was not measured. Median times unless noted:
+**Set up also handles an updated Spicetify,** which needs its copy of Spotify's files made again.
 
-- **Changes in Statusify itself, nothing else needed.** The first status update after a song change arrives 0.45 s later when the lyrics were fetched ahead (it was 1.57 s) and 0.87 s later when they arrive 0.8 s after the change (it was 1.59 s). When the lyrics are not known or arrive late, the first update still takes about 1.6 s, as before. Resuming after a pause longer than 1.5 s puts the status back in 0.38 s (it was 1.57 s). Scrubbing the seek bar (10 seeks in 2.5 s) sends 2 updates instead of 5 and shows the right lyric 0.6 s after the last seek, where it took 15.7 s. After Discord's pipe closes for 0.3 s the status is back in 1.2 s (it was 6.6 s), and a program that holds a connection to Statusify's port without speaking no longer blocks Spotify's bridge.
-- **Discord's limit holds under abuse.** Discord accepts 5 updates per 20 s. Statusify now counts every one of them, clearing the status included, and keeps the count across Discord reconnects. In one-minute tests of mashing pause and resume (every 0.3 to 3 s), of a Discord that hangs up right after connecting and of a Spotify connection that drops every 0.3 to 6 s, it never sent more than 5 in any 20 s; in the pause and resume tests the status was also never blank while music played. A pause or a dropped connection shorter than 1.5 s now leaves your status alone instead of clearing it and putting it back.
-- **It costs something.** A pause now takes the status down after about 1.6 s instead of at once, because a quick pause and resume should not spend updates. On songs with a lyric line every 4 s or faster, which is most songs with vocals and uses up all of Discord's updates, it takes 5 to 8 s (about 15 s at worst) until a slot is free. Turning the status off (`Ctrl+Alt+S`, or the Discord pill on the Lyrics page) and clearing it when a blacklisted song starts now wait for a free update as well. That costs nothing when a slot is free; if all five were just used, as on a fast song, the old status can stay up on Discord for up to about 20 s.
-- **These parts need the updated Spicetify bridge, `lyrics-bridge.js` 2.2.x.** Statusify offers it, and Settings, under Spotify lyrics, has Set up… to apply it; that restarts Spotify once. With it, a song change, pause or resume reaches Statusify in about 1 ms instead of about 250 ms (95 % of them within 10 ms instead of 460 ms). A song change with lyrics ready reaches Discord in 0.46 s instead of 1.85 s, counted from Spotify's own event. When Spotify's lyrics request hangs, it is given up after 5 s instead of about a minute. The old bridge keeps working but gets none of these three, and how the first two bullets behave alongside the old bridge was not measured.
+**The setup window no longer vanishes** when something unexpected goes wrong, such as no internet connection. It says what happened and waits for a key.
 
-The measurements and how to repeat them are in `tests/bench` in the repository.
-
-**A real installer.** `Statusify-Setup.exe` installs for your user only, with no administrator prompt. Every release also lists a SHA-256 checksum for it.
-
-**Python version 2.x is kept.** It lives on the [python-legacy branch](https://github.com/KurepaBoss/Statusify/tree/python-legacy), and its releases and tags (v1.x and v2.x) stay on the [Releases page](https://github.com/KurepaBoss/Statusify/releases). Your history, settings and lyric cache can come with you. Nothing is moved automatically: copy four files before you uninstall the old version (see [Migrating from the Python version](https://github.com/KurepaBoss/Statusify#-migrating-from-the-python-version)).
-
-Notes for v2.2.0 and earlier are on the [Releases page](https://github.com/KurepaBoss/Statusify/releases).
+Nothing else changed since v3.0.0. Notes for v3.0.0 and earlier are on the [Releases page](https://github.com/KurepaBoss/Statusify/releases).
 
 ---
 

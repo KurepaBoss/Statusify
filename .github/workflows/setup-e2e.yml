@@ -1,0 +1,49 @@
+name: Setup on Windows
+
+# Runs the "Set up" step on a clean Windows with the current Spotify and the
+# current Spicetify, as a new user without administrator rights.
+on:
+  push:
+    paths:
+      - src-tauri/resources/**
+      - tests/windows/**
+      - .github/workflows/setup-e2e.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  setup:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Run setup as two new users (v3.0.0's script and this one)
+        run: |
+          $d = 'C:\e2e'; New-Item -ItemType Directory -Force $d | Out-Null
+          icacls $d /grant 'Users:(OI)(CI)F' | Out-Null
+          Invoke-WebRequest https://download.scdn.co/SpotifyFullSetupX64.exe -OutFile $d\spotify.exe
+          Copy-Item tests/windows/setup-e2e.ps1, src-tauri/resources/lyrics-bridge.js $d
+          Copy-Item src-tauri/resources/setup-spicetify.ps1 $d\new.ps1
+          cmd /c "git show v3.0.0:src-tauri/resources/setup-spicetify.ps1 > $d\old.ps1"
+          foreach ($v in 'old', 'new') {
+            $pw = 'Aa1!' + [guid]::NewGuid().ToString('N').Substring(0, 16)
+            New-LocalUser "e2e$v" -Password (ConvertTo-SecureString $pw -AsPlainText -Force) | Out-Null
+            Add-LocalGroupMember Users "e2e$v" -ErrorAction SilentlyContinue
+            Add-LocalGroupMember 'Performance Log Users' "e2e$v"   # carries "log on as a batch job"
+            $a = New-ScheduledTaskAction -Execute powershell.exe -Argument "-NoProfile -ExecutionPolicy Bypass -File $d\setup-e2e.ps1 -Script $d\$v.ps1 -Bridge $d\lyrics-bridge.js -Out $d\out-$v -SpotifySetup $d\spotify.exe"
+            Register-ScheduledTask "e2e$v" -Action $a -User "$env:COMPUTERNAME\e2e$v" -Password $pw -RunLevel Limited | Out-Null
+            Start-ScheduledTask "e2e$v"
+          }
+          $end = (Get-Date).AddMinutes(17)
+          while ((Get-Date) -lt $end -and -not ((Test-Path $d\out-old.json) -and (Test-Path $d\out-new.json))) { Start-Sleep 5 }
+          foreach ($v in 'old', 'new') { "task e2e$v result: " + (Get-ScheduledTaskInfo "e2e$v").LastTaskResult }
+          Get-ChildItem $d\out-* | ForEach-Object { "`n===== $($_.Name)"; Get-Content $_ | Where-Object { $_ -notmatch '\[\d+/\d+\]' } }
+          $n = Get-Content $d\out-new.json -Raw | ConvertFrom-Json
+          if ($n.fresh -ne 0 -or $n.again -ne 0 -or $n.spicetify_updated -ne 0 -or -not $n.bridge_in_spotify -or -not $n.bridge_loaded_by_page) { throw "Setup did not work for a new user" }
