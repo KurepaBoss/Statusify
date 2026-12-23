@@ -50,6 +50,14 @@ function Finish([int]$code, [string]$msg) {
     exit $code
 }
 
+# Anything unexpected (no internet, GitHub refusing the download, a locked file)
+# would otherwise close this window before the message could be read.
+trap {
+    if ($Uninstall) { exit 1 }
+    Write-Host "`n  $($_.Exception.Message)" -ForegroundColor Yellow
+    Finish 1 "Setup stopped because of the problem above. Check your internet connection, then run this setup again."
+}
+
 function Spice {
     # Run spicetify, echo its output, and return it for inspection.
     # Spicetify writes progress to stderr; under Windows PowerShell 5.1 with
@@ -164,7 +172,10 @@ Step "Applying to Spotify (Spotify will restart)"
 # none, and a Spotify self-update invalidates the old one — both are fixed by
 # taking a new backup first.
 $out = Spice apply
-if ($out -match "(?i)(error|warn\w*)" -and $out -match "(?i)backup|version mismatch") {
+# A backup made by an older Spicetify is refused too, but only with an "info" line
+# ("Preprocessed Spotify data is outdated"), so that wording is matched by itself.
+if (($out -match "(?i)\b(error|warn\w*)\b" -and $out -match "(?i)backup|version mismatch") -or
+    $out -match "(?i)data is outdated") {
     Warn "Spotify needs a fresh backup first (normal after a new install or a Spotify update)"
     $out = Spice restore backup apply
     if ($out -match "(?i)error") { $out = Spice backup apply }
