@@ -54,6 +54,7 @@ pub const LANGUAGES: [(&str, &str); 21] = [
 pub static DEFS: &[Def] = &[
     // Lyrics
     d("preferences", "lrclib_fallback", Kind::Bool, "true"),
+    d("preferences", "ytmusic", Kind::Bool, "false"),
     d("preferences", "lyric_subline", Kind::Choice(&["off", "rom", "tr", "both"]), "off"),
     d("preferences", "translate_to", Kind::Text, "auto"),
     d("preferences", "lyric_font", Kind::Text, DEFAULT_FONT),

@@ -757,6 +757,30 @@ function build(): HTMLElement {
     },
   ]);
 
+  // ── YouTube Music ──
+  const YT_STATUS: Record<string, string> = {
+    connected: "Connected", waiting: "Waiting for you", denied: "Not allowed", searching: "Not found",
+  };
+  const YT_HINT: Record<string, string> = {
+    connected: "Statusify is connected to Pear Desktop. Whichever player started last is the one on your status.",
+    waiting: "Pear Desktop is asking whether Statusify may connect. Press Allow there.",
+    denied: "Pear Desktop said no. Turn this off and on again to be asked once more.",
+    searching: "Open Pear Desktop and turn on Plugins → API Server there.",
+  };
+  const yt = () => String(snap?.extras?.ytmusic?.status || "off");
+  const ytmusic = card([
+    {
+      title: "Use YouTube Music",
+      desc: "For the free Pear Desktop app (github.com/pear-devs/pear-desktop), not the browser. Lyrics come from LRCLIB.",
+      ctl: prefSwitch("ytmusic"),
+    },
+    {
+      title: "Connection",
+      desc: () => YT_HINT[yt()] ?? "Turn it on above to connect.",
+      ctl: value(() => YT_STATUS[yt()] ?? "Off", 120, () => yt() === "connected"),
+    },
+  ]);
+
   // ── Updates ──
   const checkBtn = reg(btn("Check now", () => void checkNow()), (b) => {
     b.disabled = checking;
@@ -805,6 +829,7 @@ function build(): HTMLElement {
     section("Window and startup"), windowCard,
     section("Discord"), discord,
     section("Spotify lyrics", "Lyrics and what's playing come from the Spotify desktop app, through Spicetify."), spotify,
+    section("YouTube Music", "Play in Pear Desktop, a free YouTube Music app, instead of Spotify."), ytmusic,
     section("Global hotkeys", "Work while other apps have focus. Saved when you press Enter or click away."), hotkeys,
     section("History and privacy"), privacy,
     section("Updates"), updates,

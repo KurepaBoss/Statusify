@@ -58,48 +58,126 @@ impl Default for Timing {
 /// What a connection task does with a message from its peer.
 type Handler = Arc<dyn Fn(&Arc<Engine>, &Value) + Send + Sync>;
 
+/// Which player a connection speaks for.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Source {
+    #[default]
+    Spotify,
+    YtMusic,
+}
+
 struct Slot {
     id: u64,
     tx: mpsc::UnboundedSender<Value>,
+    source: Source,
+    /// The last play state it reported; None until it has reported one.
+    playing: Option<bool>,
 }
 
-/// Sends to whichever bridge is connected (nothing when none is). The
-/// connections that have spoken, oldest first; the last one is the bridge.
+/// The connections that have spoken, oldest first, and the player being
+/// followed. Of one player's connections only the newest counts.
+#[derive(Default)]
+struct Slots {
+    v: Vec<Slot>,
+    active: Source,
+}
+
+impl Slots {
+    fn newest(&self, source: Source) -> Option<usize> {
+        self.v.iter().rposition(|s| s.source == source)
+    }
+    /// The connection that feeds the engine and receives the app's commands.
+    fn current(&self) -> Option<usize> {
+        self.newest(self.active).or_else(|| self.v.len().checked_sub(1))
+    }
+    /// Follow the player of slot `k` from now on, and ask it what it is doing.
+    fn follow(&mut self, k: usize) {
+        self.active = self.v[k].source;
+        let _ = self.v[k].tx.send(json!({"type": "request_state"}));
+    }
+}
+
+/// Sends to whichever bridge is connected (nothing when none is).
 #[derive(Clone, Default)]
-pub struct Outbox(Arc<Mutex<Vec<Slot>>>);
+pub struct Outbox(Arc<Mutex<Slots>>);
 
 impl Outbox {
     pub fn send(&self, v: Value) -> bool {
-        self.0.lock().unwrap().last().is_some_and(|s| s.tx.send(v).is_ok())
+        let g = self.0.lock().unwrap();
+        g.current().is_some_and(|k| g.v[k].tx.send(v).is_ok())
+    }
+
+    /// The player being followed, if any is connected.
+    pub fn source(&self) -> Option<Source> {
+        let g = self.0.lock().unwrap();
+        g.current().map(|k| g.v[k].source)
     }
 
     fn connected(&self) -> bool {
-        !self.0.lock().unwrap().is_empty()
+        !self.0.lock().unwrap().v.is_empty()
     }
 
-    /// Make connection `id` the bridge; how many connections there are now.
-    fn install(&self, id: u64, tx: mpsc::UnboundedSender<Value>) -> usize {
+    /// Add connection `id`, the newest of its player; how many that player
+    /// has now.
+    fn install(&self, id: u64, tx: mpsc::UnboundedSender<Value>, source: Source) -> usize {
         let mut g = self.0.lock().unwrap();
-        g.push(Slot { id, tx });
-        g.len()
+        if g.v.is_empty() {
+            g.active = source;
+        }
+        g.v.push(Slot { id, tx, source, playing: None });
+        g.v.iter().filter(|s| s.source == source).count()
     }
 
-    fn is_current(&self, id: u64) -> bool {
-        self.0.lock().unwrap().last().is_some_and(|s| s.id == id)
+    /// Should this message from connection `id` reach the engine? Also picks
+    /// the player to follow: the one that started playing last. A player that
+    /// is merely connected, or paused, never takes over from one that plays.
+    fn admit(&self, id: u64, msg: &Value) -> bool {
+        let mut g = self.0.lock().unwrap();
+        let Some(k) = g.v.iter().position(|s| s.id == id) else { return false };
+        let source = g.v[k].source;
+        if g.newest(source) != Some(k) {
+            return false;
+        }
+        let playing = match msg.get("type").and_then(|t| t.as_str()) {
+            Some("position") => Some(msg.get("is_playing").and_then(|p| p.as_bool()).unwrap_or(true)),
+            Some("paused") => Some(false),
+            _ => None,
+        };
+        let was = g.v[k].playing;
+        if playing.is_some() {
+            g.v[k].playing = playing;
+        }
+        let cur = g.current().expect("a slot exists");
+        if cur != k {
+            let busy = g.v[cur].playing == Some(true);
+            if playing == Some(true) && (was == Some(false) || !busy) {
+                // Its track is not known to the engine yet: the state it is
+                // asked for brings that first, so this message is not passed on.
+                g.follow(k);
+            }
+            return false;
+        }
+        if playing == Some(false) && was == Some(true) {
+            let other = [Source::Spotify, Source::YtMusic].into_iter().filter(|s| *s != source).find_map(|s| g.newest(s));
+            if let Some(o) = other.filter(|&o| g.v[o].playing == Some(true)) {
+                g.follow(o);
+            }
+        }
+        true
     }
 
     /// Forget connection `id`. If it was the bridge the next newest one takes
     /// over and is asked for the state. True when no connection is left.
     fn release(&self, id: u64) -> bool {
         let mut g = self.0.lock().unwrap();
-        let was_current = g.last().is_some_and(|s| s.id == id);
-        g.retain(|s| s.id != id);
+        let was_current = g.current().is_some_and(|k| g.v[k].id == id);
+        g.v.retain(|s| s.id != id);
         if was_current {
-            if let Some(s) = g.last() {
-                let _ = s.tx.send(json!({"type": "request_state"}));
+            if let Some(k) = g.current() {
+                g.follow(k);
             }
         }
-        g.is_empty()
+        g.v.is_empty()
     }
 }
 
@@ -137,10 +215,27 @@ async fn send(ws: &mut WebSocketStream<TcpStream>, m: Message) -> bool {
 /// A connection's place in the outbox. Dropping it, however the task ends (a
 /// panic in the handler included), frees the slot, so a dead connection can
 /// never stay the bridge or leave `bridge_connected` set.
-struct Lease {
+pub struct Lease {
     outbox: Outbox,
     engine: Arc<Engine>,
     id: u64,
+}
+
+impl Lease {
+    /// Join as the newest connection of `source`; how many it has now.
+    pub fn take(outbox: &Outbox, engine: &Arc<Engine>, id: u64, tx: mpsc::UnboundedSender<Value>, source: Source) -> (Self, usize) {
+        let n = outbox.install(id, tx, source);
+        let lease = Lease { outbox: outbox.clone(), engine: engine.clone(), id };
+        engine.update(|s| s.bridge_connected = true);
+        (lease, n)
+    }
+
+    /// Hand a message to the engine, if this connection is the one followed.
+    pub fn feed(&self, v: &Value) {
+        if self.outbox.admit(self.id, v) {
+            self.engine.handle(v);
+        }
+    }
 }
 
 impl Drop for Lease {
@@ -197,12 +292,11 @@ async fn connection(sock: TcpStream, id: u64, engine: Arc<Engine>, outbox: Outbo
                 let Message::Text(text) = m else { continue };
                 let Ok(v) = serde_json::from_str::<Value>(&text) else { continue };
                 if let Some(tx) = pending_tx.take() {
-                    let n = outbox.install(id, tx);
-                    lease = Some(Lease { outbox: outbox.clone(), engine: engine.clone(), id });
+                    let (l, n) = Lease::take(&outbox, &engine, id, tx, Source::Spotify);
+                    lease = Some(l);
                     crate::log(&if n > 1 { format!("[Bridge] connected ({n} connections, the newest is used)") } else { "[Bridge] connected".into() });
-                    engine.update(|s| s.bridge_connected = true);
                 }
-                if outbox.is_current(id) {
+                if outbox.admit(id, &v) {
                     handler(&engine, &v);
                 }
             }
