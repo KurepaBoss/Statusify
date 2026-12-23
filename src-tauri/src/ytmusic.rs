@@ -34,6 +34,8 @@ const CLIENT_ID: &str = "Statusify";
 const SLOT_ID: u64 = u64::MAX;
 /// Where in second N the song can be when "N" is reported (ms after N).
 const LAG: (f64, f64) = (300.0, 640.0);
+/// The same once a seek has told the exact time: our clock is the better one.
+const LAG_EXACT: (f64, f64) = (0.0, 900.0);
 /// Further off than this is a seek or a stall, not drift.
 const JUMP_MS: f64 = 1000.0;
 /// Playing, but no position for this long: an ad, or buffering.
@@ -93,6 +95,8 @@ pub struct Translator {
     /// Playing, but the position stands still.
     stalled: bool,
     anchor: (f64, Instant),
+    /// The clock runs from an exactly known position.
+    exact: bool,
     last_report: Instant,
     volume: f64,
     muted: bool,
@@ -109,6 +113,7 @@ impl Translator {
             playing: false,
             stalled: false,
             anchor: (0.0, now),
+            exact: false,
             last_report: now,
             volume: 1.0,
             muted: false,
@@ -135,12 +140,15 @@ impl Translator {
     fn correct(&mut self, secs: f64, now: Instant) {
         let ms = secs * 1000.0;
         let est = self.position(now);
+        let lag = if self.exact { LAG_EXACT } else { LAG };
         let p = if secs.fract() > 0.001 {
+            self.exact = true;
             ms
         } else if (est - (ms + (LAG.0 + LAG.1) / 2.0)).abs() > JUMP_MS {
+            self.exact = false;
             ms + (LAG.0 + LAG.1) / 2.0
         } else {
-            est.clamp(ms + LAG.0, ms + LAG.1)
+            est.clamp(ms + lag.0, ms + lag.1)
         };
         self.anchor = (p, now);
     }
@@ -212,6 +220,7 @@ impl Translator {
                 self.stalled = false;
                 self.announced = false;
                 self.liked = false;
+                self.exact = false;
                 self.anchor = (pos.unwrap_or(0.0) * 1000.0, now);
                 self.last_report = now;
                 if !playing {
@@ -261,6 +270,7 @@ impl Translator {
         if self.announced && self.running() && now - self.last_report >= STALL {
             self.anchor = (self.position(self.last_report.max(self.anchor.1)), now);
             self.stalled = true;
+            self.exact = false;
             return vec![self.position_msg(now)];
         }
         vec![]
