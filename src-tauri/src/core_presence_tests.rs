@@ -412,6 +412,32 @@ fn a_single_seek_is_published_at_once() {
 }
 
 #[test]
+fn a_seek_inside_the_text_on_screen_puts_the_progress_bar_right_once() {
+    let mut sim = Sim::new();
+    let mut s = snap("spotify:track:a", sheet(&[(0, "first"), (90_000, "second")]), 120_000);
+    let set = Settings::default();
+    let t = sim.play(0, &mut s, 0, 2000, &set);
+    assert_eq!(sim.sends.len(), 1);
+    sim.play(t, &mut s, 6000, 4000, &set);
+    assert_eq!(sim.sends.len(), 2, "one frame for the seek, not more");
+    let (at, a) = &sim.sends[1];
+    assert!(*at >= t + 1000 && *at <= t + 1100, "sent at {at}, seek at {t}");
+    let a = a.as_ref().unwrap();
+    assert_eq!(a["state"], "first");
+    assert_eq!(a["timestamps"]["start"].as_i64().unwrap(), BASE_MS + t as i64 - 6000, "the bar is where the song is");
+}
+
+#[test]
+fn a_youtube_music_song_is_named_after_its_player() {
+    let set = Settings::default();
+    for (uri, name) in [("ytmusic:track:dX3k_QDnzHE", json!("YouTube Music")), ("spotify:track:a", Value::Null)] {
+        let mut sim = Sim::new();
+        sim.play(0, &mut snap(uri, sheet(&[(0, "first")]), 30_000), 0, 1000, &set);
+        assert_eq!(sim.sends[0].1.as_ref().unwrap()["name"], name);
+    }
+}
+
+#[test]
 fn a_seek_burst_publishes_only_where_it_ends() {
     let mut sim = Sim::new();
     let mut s = snap("spotify:track:a", lines_every_5s(), 60000);
