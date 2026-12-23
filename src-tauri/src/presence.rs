@@ -72,6 +72,9 @@ pub const BURST_WINDOW: Duration = Duration::from_millis(3000);
 /// destination is published once the position has been still for SEEK_SETTLE.
 pub const SEEK_BURST: Duration = Duration::from_millis(2000);
 pub const SEEK_SETTLE: Duration = Duration::from_millis(500);
+/// A seek that lands on the text already on the profile sends nothing by
+/// itself; this long after it one frame puts the progress bar right.
+pub const SEEK_BAR: Duration = Duration::from_millis(1000);
 pub const DEFAULT_INSTRUMENTAL: &str = "🎵 ─ ─ ─ ─ ─ ─ ─ ─ ─ 🎵";
 pub const LISTEN_LABEL: &str = "Listen on Spotify";
 pub const LISTEN_LABEL_YT: &str = "Listen on YouTube Music";
@@ -255,6 +258,10 @@ pub fn activity(a: &ActivityInput, s: &Settings, now_ms: i64) -> Value {
         // Only decoration left (a note, a pair of quotes around nothing): the usual dash.
         if line.chars().any(char::is_alphanumeric) && line.chars().count() >= 2 { line } else { "— ".to_string() }
     });
+    // "Listening to ...": the Discord application's own name unless told.
+    if a.uri.starts_with(crate::ytmusic::URI) {
+        act["name"] = json!("YouTube Music");
+    }
     // Milliseconds: whole seconds let the progress bar drift up to 1 s.
     if let Some((pos, dur)) = a.timing {
         if dur > 0 {
@@ -380,6 +387,11 @@ pub struct Presence {
     /// Put the bar right at this instant if it is still behind then.
     bar_fix_at: Option<Instant>,
     last_jump: Option<Instant>,
+    /// Put the progress bar right at this instant: a seek moved the song and
+    /// no frame has gone out since.
+    seek_fix_at: Option<Instant>,
+    /// The song position the progress bar on Discord was drawn from, and when.
+    bar_at: Option<(f64, Instant)>,
     /// Nothing is published before this: a seek burst is still going on.
     hold_until: Option<Instant>,
     rpc_was_enabled: bool,
@@ -417,6 +429,8 @@ impl Presence {
             bar_behind: Duration::ZERO,
             bar_fix_at: None,
             last_jump: None,
+            seek_fix_at: None,
+            bar_at: None,
             hold_until: None,
             rpc_was_enabled: enabled,
             shown: vec![],
@@ -449,6 +463,7 @@ impl Presence {
         self.was_playing = false;
         self.settle = None;
         self.last_jump = None;
+        self.seek_fix_at = None;
         self.hold_until = None;
         self.pause_since = None;
         self.bar_behind = Duration::ZERO;
@@ -494,6 +509,8 @@ impl Presence {
         self.rl.push_back(now);
         self.have_presence = true;
         self.owed = None;
+        self.seek_fix_at = None;
+        self.bar_at = None;
         self.bar_behind = Duration::ZERO;
         self.bar_fix_at = None;
     }
@@ -657,6 +674,7 @@ impl Presence {
             self.upcoming = None;
             self.cur_key = None;
             self.last_jump = None;
+        self.seek_fix_at = None;
             self.hold_until = None;
             self.bar_behind = Duration::ZERO;
             self.bar_fix_at = None;
@@ -678,6 +696,11 @@ impl Presence {
             self.upcoming = None;
         }
 
+        if self.seek_fix_at.is_some_and(|t| now >= t) {
+            self.seek_fix_at = None;
+            self.shown.clear();
+            self.upcoming = None;
+        }
         let pos = (snap.estimated_position(now_ms) - s.offset_ms) as f64;
         let since_anchor = now.saturating_duration_since(self.plan_anchor.1).as_secs_f64() * 1000.0;
         let jumped = self.plan_src.is_some() && (pos - self.plan_anchor.0 - since_anchor).abs() > PLAN_DRIFT_MS;
@@ -685,6 +708,10 @@ impl Presence {
             self.cur_key = None; // a seek: lines jumped over were not dropped
             let drag = self.last_jump.is_some_and(|t| now.saturating_duration_since(t) < SEEK_BURST);
             self.last_jump = Some(now);
+            // Short pauses move the bar too; those are bar_fix_at's to repair.
+            let paused = self.bar_behind.as_secs_f64() * 1000.0;
+            let off = self.bar_at.map_or(0.0, |(p, t)| pos - p - now.saturating_duration_since(t).as_secs_f64() * 1000.0 + paused);
+            self.seek_fix_at = (off.abs() > PLAN_DRIFT_MS).then_some(now + SEEK_BAR);
             if drag {
                 self.hold_until = Some(now + SEEK_SETTLE);
             }
@@ -768,6 +795,7 @@ impl Presence {
             }
         }
         self.sent(now);
+        self.bar_at = Some((pos, now));
         self.shown = plan::shown_for(&ev);
         if self.cur_in_shown() {
             self.cur_seen = true;
