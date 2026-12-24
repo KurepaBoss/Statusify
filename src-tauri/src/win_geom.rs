@@ -134,6 +134,9 @@ fn round(v: f64) -> i32 {
     v.round() as i32
 }
 
+/// Rows of the current line the strip has room for (overlay.ts ROWS).
+pub const OVERLAY_ROWS: i32 = 3;
+
 /// Size the strip for the monitor it is on and the text size.
 pub fn overlay_metrics(size: i64, dpi: u32, work_w: i32, show_next: bool) -> OverlayMetrics {
     let s = dpi.max(1) as f64 / 96.0;
@@ -146,7 +149,7 @@ pub fn overlay_metrics(size: i64, dpi: u32, work_w: i32, show_next: bool) -> Ove
     let bar = round(26.0 * s);
     let gap = round(px as f64 * 0.16);
     let w = (work_w - round(16.0 * s)).min(round(560.0 * s).max(px * 30));
-    let h = bar + pad + 2 * lh + if show_next { gap + nlh } else { 0 } + pad;
+    let h = bar + pad + OVERLAY_ROWS * lh + if show_next { gap + nlh } else { 0 } + pad;
     OverlayMetrics { w, h, s, px, npx, lh, nlh, pad, bar, gap }
 }
 
@@ -315,7 +318,7 @@ mod tests {
         assert_eq!(a.w, 900); // max(560, 30*30)
         let no_next = overlay_metrics(30, 96, 1920, false);
         assert_eq!(a.h - no_next.h, a.gap + a.nlh);
-        assert_eq!(no_next.h, a.bar + a.pad + 2 * a.lh + a.pad);
+        assert_eq!(no_next.h, a.bar + a.pad + OVERLAY_ROWS * a.lh + a.pad);
         // Small monitors cap the width.
         assert_eq!(overlay_metrics(72, 96, 800, true).w, 784);
         // DPI scales everything.

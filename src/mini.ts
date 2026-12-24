@@ -142,6 +142,7 @@ function setLyric(text: string) {
   el.textContent = text;
   const old = Array.from(lyricEl.children) as HTMLElement[];
   lyricEl.append(el);
+  el.classList.toggle("two", el.scrollWidth > el.clientWidth);
   if (prev === null || !anim) {
     old.forEach((o) => o.remove());
     return;

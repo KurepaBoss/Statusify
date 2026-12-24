@@ -85,16 +85,19 @@ function div(cls: string, text?: string): HTMLElement {
   return e;
 }
 
-/** Shrink the line until it fits in two rows (down to 62 %), then clamp it. */
+/** Rows a line may take at full size: win_geom.rs OVERLAY_ROWS makes the room. */
+const ROWS = 3;
+
+/** Shrink the line until it fits in ROWS rows (down to 62 %), then clamp it. */
 function fit(txt: HTMLElement, px: number) {
   let p = px;
   txt.style.fontSize = `${p}px`;
   const rows = () => Math.round(txt.getBoundingClientRect().height / (p * 1.3));
-  while (rows() > 2 && p > px * 0.62) {
+  while (rows() > ROWS && p > px * 0.62) {
     p = Math.floor(p * 0.9);
     txt.style.fontSize = `${p}px`;
   }
-  if (rows() > 2) txt.classList.add("clamp");
+  if (rows() > ROWS) txt.classList.add("clamp");
 }
 
 function build(view: View, showNext: boolean): Scene {

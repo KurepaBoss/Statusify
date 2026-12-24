@@ -55,9 +55,12 @@ html, body { width: 100%; height: 100%; background: transparent; overflow: hidde
 #track { position: absolute; left: 0; right: 0; top: 13px; height: 14px; white-space: pre; overflow: hidden; text-overflow: ellipsis;
   color: var(--fgsub); }
 #track b { font-weight: 600; color: var(--fgtitle); }
-#lyric { position: absolute; left: 0; right: 0; top: 30px; height: 28px; overflow: hidden; }
-.ly { position: absolute; left: 0; top: 0; width: 100%; font-size: 17px; line-height: 26px; font-weight: 700; color: var(--accent);
+#lyric { position: absolute; left: 0; right: 0; top: 28px; height: 34px; overflow: hidden; }
+.ly { position: absolute; left: 0; top: 2px; width: 100%; font-size: 17px; line-height: 26px; font-weight: 700; color: var(--accent);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; will-change: transform, opacity; }
+/* A line too long for one row: two smaller ones, in the same pill. */
+.ly.two { top: 0; font-size: 13.5px; line-height: 16px; white-space: normal; overflow-wrap: anywhere; text-wrap: balance;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 
 .ctl { all: unset; position: absolute; display: grid; place-items: center; border-radius: 50%; cursor: pointer; fill: var(--fg); }
 .ctl svg { width: 100%; height: 100%; }

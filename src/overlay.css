@@ -35,7 +35,7 @@ html, body { width: 100%; height: 100%; background: transparent; overflow: hidde
 .cur { flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: flex-end; font-weight: 700;
   font-size: var(--px); color: var(--acc); }
 .txt { width: 100%; text-align: center; line-height: 1.3; overflow-wrap: anywhere; }
-.txt.clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.txt.clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
 .nxt { flex: none; height: var(--nlh); margin-top: var(--gap); line-height: var(--nlh); font-size: var(--npx); font-weight: 600;
   text-align: center; color: rgba(235, 235, 235, 0.7); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .gap .txt { display: flex; justify-content: center; gap: 0.55em; }
