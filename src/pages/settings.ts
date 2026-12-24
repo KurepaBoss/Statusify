@@ -598,6 +598,7 @@ function build(): HTMLElement {
     { title: "Always on top", desc: "Ctrl+T", ctl: prefSwitch("always_on_top") },
     { title: "Close to the tray", desc: "Closing the window keeps Statusify and your Discord status running.", ctl: prefSwitch("close_to_tray") },
     { title: "Start minimised to the tray", ctl: prefSwitch("start_minimized") },
+    { title: "Fade the mini player", desc: "It turns see-through when the mouse isn't on it. Switch this off to keep it fully visible.", ctl: prefSwitch("mini_fade") },
     {
       title: "Launch at sign-in",
       desc: "Starts Statusify when you sign in. This switch is separate from the old Python Statusify's.",

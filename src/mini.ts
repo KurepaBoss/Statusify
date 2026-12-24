@@ -159,6 +159,7 @@ function setLyric(text: string) {
 function paint(s: Snapshot) {
   const w = s.extras?.windows ?? {};
   anim = w.animations !== false;
+  pill.classList.toggle("stay", w.mini_fade === false); // Settings: don't dim when the pointer is away
   const dark = w.dark !== false;
   document.documentElement.classList.toggle("light", !dark);
 

@@ -28,7 +28,7 @@ html, body { width: 100%; height: 100%; background: transparent; overflow: hidde
 #pill { position: absolute; inset: 0; border-radius: 34px; overflow: hidden; background: var(--base); color: var(--fg);
   --hp: 0; transition: --hp 0.2s ease 0.25s, opacity 0.45s ease; isolation: isolate; }
 #pill.hover { --hp: 1; transition: --hp 0.16s ease, opacity 0.15s ease; }
-#pill.away { opacity: 0.35; }
+#pill.away:not(.stay) { opacity: 0.35; }
 
 /* Cover blurred behind everything (GPU), tinted dark like the Python gradient. */
 .bg { position: absolute; inset: -40px; background: center / cover no-repeat; opacity: 0;

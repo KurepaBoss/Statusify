@@ -74,6 +74,7 @@ pub static DEFS: &[Def] = &[
     d("preferences", "always_on_top", Kind::Bool, "false"),
     d("preferences", "close_to_tray", Kind::Bool, "false"),
     d("preferences", "start_minimized", Kind::Bool, "false"),
+    d("preferences", "mini_fade", Kind::Bool, "true"),
     // Discord
     d("preferences", "show_paused_rpc", Kind::Bool, "false"),
     d("preferences", "status_shows_song", Kind::Bool, "true"),

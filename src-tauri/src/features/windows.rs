@@ -71,6 +71,7 @@ struct Prefs {
     overlay_locked: bool,
     overlay_size: i64,
     overlay_opacity: i64,
+    mini_fade: bool,
     animations: bool,
     dark: bool,
     tint: bool,
@@ -88,6 +89,7 @@ fn read_prefs(c: &Config) -> Prefs {
         overlay_locked: only_false_is_off(c.get("window", "overlay_locked").as_deref(), true),
         overlay_size: c.get_i64("preferences", "overlay_size", DEFAULT_OVERLAY_SIZE).clamp(MIN_OVERLAY_SIZE, MAX_OVERLAY_SIZE),
         overlay_opacity: c.get_i64("preferences", "overlay_opacity", 100).clamp(20, 100),
+        mini_fade: c.get_bool("preferences", "mini_fade", true),
         animations: c.get_bool("preferences", "animations", true),
         dark: c.get_bool("preferences", "dark_mode", true),
         tint: c.get_bool("preferences", "album_tint", true),
@@ -363,6 +365,7 @@ fn extras_json(p: &Prefs, mini: bool, overlay: bool, metrics: Option<&OverlayMet
         "overlay_size": p.overlay_size,
         "overlay_next": p.overlay_next,
         "overlay_opacity": p.overlay_opacity,
+        "mini_fade": p.mini_fade,
         "animations": p.animations,
         "dark": p.dark,
         "tint": p.tint,
@@ -1282,6 +1285,15 @@ mod tests {
         assert_eq!(none["layout"]["px"], 30.0);
         assert_eq!(none["layout"]["w"], 900.0);
         let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn mini_fade_is_on_unless_switched_off() {
+        for (text, want) in [("", true), ("[preferences]\nmini_fade = true\n", true), ("[preferences]\nmini_fade = false\n", false)] {
+            let (c, d) = cfg(text);
+            assert_eq!(extras_json(&read_prefs(&c), true, false, None, json!({}), 0)["mini_fade"], want);
+            let _ = std::fs::remove_dir_all(d);
+        }
     }
 
     #[test]

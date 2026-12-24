@@ -1,9 +1,9 @@
 <div align="center">
   <img src="docs/logo.png" width="128" alt="The Statusify logo" />
-  <h1>Statusify v3.4.0</h1>
+  <h1>Statusify v3.5.0</h1>
   <p><strong>Synced Spotify and YouTube Music lyrics on your Discord status. Free and open source, for Windows and Linux.</strong></p>
 
-  ![Statusify v3.4.0](https://img.shields.io/badge/Statusify-v3.4.0-brightgreen?style=for-the-badge)
+  ![Statusify v3.5.0](https://img.shields.io/badge/Statusify-v3.5.0-brightgreen?style=for-the-badge)
   ![Platform: Windows 10/11](https://img.shields.io/badge/Platform-Windows%2010%2F11-0078d6?style=for-the-badge)
   ![Platform: Linux](https://img.shields.io/badge/Platform-Linux-fcc624?style=for-the-badge&logo=linux&logoColor=black)
   ![License: MIT](https://img.shields.io/badge/License-MIT-yellow?style=for-the-badge)
@@ -33,9 +33,11 @@ Version 3 is a rewrite in Rust and [Tauri](https://tauri.app). It replaces the P
 
 ---
 
-## 🆕 What's New in v3.4.0
+## 🆕 What's New in v3.5.0
 
-**Hide swear words.** Turn on **Settings → Discord → Hide swear words** and your status shows `f***` instead of the word, in lyrics, song titles, artists and albums. It's off unless you turn it on, it changes only what Discord gets (the lyrics in Statusify stay as they are), and it knows English words only. To keep a whole song or artist off Discord, use the blacklist.
+**Keep the mini player fully visible.** The mini player turns see-through when the mouse isn't on it. If you don't want that, turn off **Settings → Window and startup → Fade the mini player**.
+
+**A tip in the Spotify setup guide.** If Spotify is linked to your Discord, Discord's own Spotify status can cover your lyrics. The guide now says how to turn that off.
 
 Notes for earlier versions are on the [Releases page](https://github.com/KurepaBoss/Statusify/releases).
 
@@ -64,7 +66,7 @@ Notes for earlier versions are on the [Releases page](https://github.com/KurepaB
 - 🖼️ **Share a line as an image.** Save it as a PNG, or copy it to the clipboard.
 - 📂 **History.** Every play saved after 20 seconds of listening, grouped by day (each day headed by its number of listening sessions and the day's total time), badges for synced and plain lyrics, and search across titles, artists and the lyrics themselves. A song's lyrics open as a sheet you can copy or export as a timestamped `.lrc` or plain `.txt`.
 - 📊 **Stats.** Songs and listening time this session, top artists over seven days and all time, a plays-per-day heatmap (4 to 53 weeks, as many as fit the window's width), top songs, recently played, and a monthly **Wrapped** card you can copy or save as an image.
-- 💊 **Mini player.** A compact pill with cover, current lyric and controls that snaps to screen edges.
+- 💊 **Mini player.** A compact pill with cover, current lyric and controls that snaps to screen edges. It fades while the mouse is away, unless you switch that off.
 - 🪟 **Desktop overlay.** The current lyric, and optionally the next one, floating over other windows and borderless games. Clicks pass through it while it's locked; unlock it to drag it where you want.
 - 🔔 **System tray.** Left-click opens Statusify, middle-click plays or pauses, the menu has the usual controls, and the tooltip shows the song and the current lyric.
 - ⌨️ **Global hotkeys** (rebindable) and in-window shortcuts; see [Keyboard](#keyboard).
