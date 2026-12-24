@@ -30,7 +30,7 @@ try {
     # Stands in for "open Spotify once and log in".
     if (-not (Test-Path "$sp\prefs")) { "app.last-launched-version=`"$($r.spotify)`"" | Set-Content "$sp\prefs" -Encoding ascii }
     $cfg = Join-Path $env:APPDATA "spicetify\config-xpui.ini"
-    $stock = "$Out.stock"
+    $stock = Join-Path $env:TEMP "spotify-stock"
     New-Item -ItemType Directory -Force $stock | Out-Null
     Copy-Item "$sp\Apps\*.spa" $stock
     Run "fresh"
