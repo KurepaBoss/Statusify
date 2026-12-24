@@ -63,6 +63,21 @@ pub fn centred(monitor: (i32, i32, u32, u32), w: u32, h: u32) -> Geometry {
     Geometry { w, h, x: mx + (mw as i32 - w as i32) / 2, y: my + (mh as i32 - h as i32) / 2 }
 }
 
+/// `g` moved and shrunk to lie on one monitor, the one it covers most of. A
+/// maximised window, or one remembered from a bigger screen, would otherwise
+/// come back reaching into the screen beside it. `frame` is what the window's
+/// borders add to its size.
+pub fn fit(g: Geometry, monitors: &[(i32, i32, u32, u32)], frame: (u32, u32)) -> Geometry {
+    let shared = |&&(mx, my, mw, mh): &&(i32, i32, u32, u32)| {
+        let side = |a: i32, len: u32, b: i32, blen: u32| ((a + len as i32).min(b + blen as i32) - a.max(b)).max(0) as i64;
+        side(g.x, g.w, mx, mw) * side(g.y, g.h, my, mh)
+    };
+    let Some(&(mx, my, mw, mh)) = monitors.iter().max_by_key(shared) else { return g };
+    let (w, h) = (g.w.min(mw.saturating_sub(frame.0)), g.h.min(mh.saturating_sub(frame.1)));
+    let place = |at: i32, len: u32, start: i32, room: u32| at.min(start + room as i32 - len as i32).max(start);
+    Geometry { w, h, x: place(g.x, w + frame.0, mx, mw), y: place(g.y, h + frame.1, my, mh) }
+}
+
 pub fn main_window(app: &tauri::AppHandle) -> Option<WebviewWindow> {
     app.get_webview_window(MAIN)
 }
@@ -96,8 +111,10 @@ pub fn save_geometry(cfg: &Config, w: &WebviewWindow) {
 }
 
 fn apply_geometry(w: &WebviewWindow, g: Geometry) {
-    let _ = w.set_size(PhysicalSize::new(g.w, g.h));
+    // The place first: moving to a monitor with another scale resizes the
+    // window, so a size set before that would grow with every start.
     let _ = w.set_position(PhysicalPosition::new(g.x, g.y));
+    let _ = w.set_size(PhysicalSize::new(g.w, g.h));
 }
 
 /// Put the window where it was last, else in the middle of the primary monitor.
@@ -105,7 +122,11 @@ pub fn restore_geometry(cfg: &Config, w: &WebviewWindow) {
     let mons = monitors(w);
     if let Some(g) = cfg.get("window", "geometry").as_deref().and_then(parse_geometry) {
         if geometry_visible(g, &mons) {
-            apply_geometry(w, g);
+            let frame = match (w.outer_size(), w.inner_size()) {
+                (Ok(o), Ok(i)) => (o.width.saturating_sub(i.width), o.height.saturating_sub(i.height)),
+                _ => (0, 0),
+            };
+            apply_geometry(w, fit(g, &mons, frame));
             return;
         }
         crate::log("Saved window position is off-screen — recentring");
@@ -296,6 +317,24 @@ mod tests {
         let g = Geometry { w: 520, h: 720, x: -30, y: 12 };
         assert_eq!(parse_geometry(&format_geometry(g)), Some(g));
         assert_eq!(format_geometry(g), "520x720+-30+12");
+    }
+
+    #[test]
+    fn a_restored_window_stays_on_one_monitor() {
+        let two = [(0, 0, 1920u32, 1080u32), (1920, 0, 2560, 1440)];
+        let g = |w, h, x, y| Geometry { w, h, x, y };
+        // Where it fits, nothing changes: the second monitor, touching an edge.
+        for same in [g(520, 720, 877, 143), g(520, 720, 2000, 300), g(504, 700, 1400, 0)] {
+            assert_eq!(fit(same, &two, (16, 39)), same);
+        }
+        // Closed maximised: Windows reports it 8 px over every edge.
+        assert_eq!(fit(g(1920, 1057, -8, -8), &two, (16, 39)), g(1904, 1041, 0, 0));
+        // Straddling: onto the one it covers most of.
+        assert_eq!(fit(g(600, 700, 1500, 100), &two, (0, 0)), g(600, 700, 1320, 100));
+        assert_eq!(fit(g(600, 700, 1800, 100), &two, (0, 0)), g(600, 700, 1920, 100));
+        // From a bigger screen that is gone.
+        assert_eq!(fit(g(3000, 1400, 100, 50), &two[..1], (0, 0)), g(1920, 1080, 0, 0));
+        assert_eq!(fit(g(520, 720, 5, 5), &[], (0, 0)), g(520, 720, 5, 5));
     }
 
     #[test]

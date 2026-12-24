@@ -152,11 +152,15 @@ pub struct Limits {
     pub window_ms: f64,
     pub max_state: usize,
     pub horizon_ms: f64,
+    /// Each further line in an update costs more than the one before, so two
+    /// updates of two lines beat one of one and one of three. false: they all
+    /// cost the same (the Python planner).
+    pub even: bool,
 }
 
 impl Default for Limits {
     fn default() -> Self {
-        Limits { calls: 5, window_ms: 20000.0, max_state: 128, horizon_ms: PLAN_HORIZON_MS }
+        Limits { calls: 5, window_ms: 20000.0, max_state: 128, horizon_ms: PLAN_HORIZON_MS, even: false }
     }
 }
 
@@ -350,7 +354,9 @@ pub fn plan(units: &[Unit], pos_ms: f64, history_ms: &[f64], shown: &[String], g
                         last: units[j].idx,
                     };
                     let back = Some(Rc::new(Node { prev: st.back.clone(), ev }));
-                    let cost = st.cost + late + EXTRA_LINE_COST * (b - u - 1) as f64;
+                    let extra = (b - u - 1) as f64;
+                    let packed = if lim.even { extra * extra } else { extra };
+                    let cost = st.cost + late + EXTRA_LINE_COST * packed;
                     push(&mut layers, &ahead, b, St { cost, h: h2.clone(), d: Rc::new(gids.clone()), back });
                 }
             }

@@ -82,6 +82,7 @@ pub static DEFS: &[Def] = &[
     d("preferences", "listen_button", Kind::Bool, "true"),
     d("preferences", "custom_image", Kind::Text, ""),
     d("preferences", "wrap_lyrics", Kind::Bool, "true"),
+    d("preferences", "show_album", Kind::Bool, "true"),
     d("preferences", "censor_swears", Kind::Bool, "false"),
     d("preferences", "instrumental_text", Kind::Text, INSTRUMENTAL_DEFAULT),
     d("preferences", "status_details_template", Kind::Text, crate::presence::DEFAULT_DETAILS_TEMPLATE),

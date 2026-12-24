@@ -349,15 +349,11 @@ fn valid_spotify_uri(uri: &str) -> bool {
 }
 
 fn open_spotify(ctx: &Ctx, uri: &str) -> Result<Value, String> {
-    use tauri_plugin_opener::OpenerExt;
     if !valid_spotify_uri(uri) {
         crate::log("No Spotify URI stored for this entry");
         return Err("No Spotify URI stored for this entry".into());
     }
-    ctx.app.opener().open_url(uri, None::<&str>).map_err(|e| {
-        crate::log(&format!("Could not open Spotify: {e}"));
-        e.to_string()
-    })?;
+    super::shell::open_link(ctx, uri).inspect_err(|e| crate::log(&format!("Could not open Spotify: {e}")))?;
     crate::log(&format!("Opening in Spotify  ·  {uri}"));
     Ok(json!({"ok": true}))
 }

@@ -907,7 +907,9 @@ pub fn launch_repair(script: &Path, bridge: &Path) -> std::io::Result<()> {
         )
     })?;
     const RUN: &str = r#"bash "$1" "$2"; code=$?; echo; if [ "$code" -eq 0 ]; then echo "Done."; else echo "The setup did not finish (exit code $code)."; fi; read -n1 -rsp "Press any key to close this window." _"#;
-    std::process::Command::new(terminal).args(flags).args(["bash", "-c", RUN, "statusify-setup"]).arg(script).arg(bridge).spawn().map(|_| ())
+    let mut c = std::process::Command::new(terminal);
+    crate::platform::outside_appimage(&mut c);
+    c.args(flags).args(["bash", "-c", RUN, "statusify-setup"]).arg(script).arg(bridge).spawn().map(|_| ())
 }
 
 #[cfg(not(windows))]

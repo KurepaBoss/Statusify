@@ -1382,6 +1382,11 @@ fn a_long_lyric_goes_on_where_the_album_is() {
     assert_eq!((off["state"].as_str(), off["assets"]["large_text"].as_str()), (Some("The rain is on the window, And nobody is home"), Some("Album")));
     let short = activity(&input(&lines[1..]), &Settings::default(), 0);
     assert_eq!(short["assets"]["large_text"], "Album");
+    // Without the album name the third line is only ever a lyric.
+    let bare = Settings { show_album: false, ..Default::default() };
+    assert!(activity(&input(&lines[1..]), &bare, 0)["assets"].get("large_text").is_none());
+    assert!(activity(&input(&[]), &bare, 0)["assets"].get("large_text").is_none());
+    assert_eq!(activity(&input(&lines), &bare, 0)["assets"]["large_text"], "And nobody is home");
 }
 
 #[test]

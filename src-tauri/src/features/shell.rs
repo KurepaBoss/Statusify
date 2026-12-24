@@ -205,13 +205,27 @@ fn migrate_startup_entry(ctx: &Ctx) {
 #[cfg(not(windows))]
 fn migrate_startup_entry(_ctx: &Ctx) {}
 
+/// Open a page in the browser, or a spotify: link in Spotify.
+pub fn open_link(ctx: &Ctx, url: &str) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use tauri_plugin_opener::OpenerExt;
+        ctx.app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = ctx;
+        crate::platform::open(url.as_ref())
+    }
+}
+
 /// Open the data folder in Explorer.
 fn open_data_dir(ctx: &Ctx) -> Result<(), String> {
-    std::process::Command::new(if cfg!(windows) { "explorer.exe" } else { "xdg-open" })
-        .arg(&ctx.data_dir)
-        .spawn()
-        .map(|_| ())
-        .map_err(|e| format!("Could not open the folder: {e}"))
+    #[cfg(windows)]
+    let r = std::process::Command::new("explorer.exe").arg(&ctx.data_dir).spawn().map(|_| ()).map_err(|e| e.to_string());
+    #[cfg(not(windows))]
+    let r = crate::platform::open(ctx.data_dir.as_os_str());
+    r.map_err(|e| format!("Could not open the folder: {e}"))
 }
 
 // ── Desktop shortcut / restart ───────────────────────────────────
@@ -456,6 +470,13 @@ impl Feature for Shell {
                 Ok(json!(true))
             }
             "get_state" => Ok(me.state(ctx)),
+            "open_link" => {
+                let url = s("url").filter(|u| u.starts_with("https://")).ok_or("open_link: an https address is required")?;
+                open_link(ctx, &url).map(|_| json!(true)).map_err(|e| {
+                    crate::log(&format!("Could not open {url}: {e}"));
+                    format!("Couldn't open your browser. The address is {url}")
+                })
+            }
             "set_autostart" => {
                 let on = args.get("enabled").and_then(|v| v.as_bool()).ok_or("shell.set_autostart: missing enabled")?;
                 set_autostart(ctx, on).map(|now| json!(now)).inspect_err(|e| crate::log(&format!("Startup change failed: {e}")))

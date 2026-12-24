@@ -266,9 +266,80 @@ pub fn terminal_from(preferred: Option<&str>, exists: impl Fn(&str) -> bool) -> 
     TERMINALS.iter().find(|t| exists(t.0)).map(|t| (t.0.to_string(), flags(t.0)))
 }
 
+/// An AppImage points the loader, GTK, Python and more at the libraries it
+/// carries. A program of the system's started with that uses the wrong ones
+/// and can crash at once (`gio`: "undefined symbol"), so links did nothing.
+/// Takes everything inside the AppImage out of `c`'s environment.
+#[cfg(not(windows))]
+pub fn outside_appimage(c: &mut std::process::Command) {
+    let Some(dir) = std::env::var("APPDIR").ok().filter(|d| d.starts_with('/')) else { return };
+    for (k, v) in without_dir(&dir, std::env::vars_os().filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))) {
+        match v {
+            Some(v) => c.env(k, v),
+            None => c.env_remove(k),
+        };
+    }
+    // Set by the AppImage's start script, for its own copy of GTK.
+    c.env_remove("GTK_THEME");
+}
+
+/// The variables that mention `dir`, with what is left of them (None: nothing).
+#[cfg(not(windows))]
+fn without_dir(dir: &str, vars: impl Iterator<Item = (String, String)>) -> Vec<(String, Option<String>)> {
+    vars.filter(|(_, v)| v.contains(dir))
+        .map(|(k, v)| {
+            let left: Vec<&str> = v.split(':').filter(|p| !p.is_empty() && !p.starts_with(dir)).collect();
+            (k, (!left.is_empty()).then(|| left.join(":")))
+        })
+        .collect()
+}
+
+/// Open a link or folder with the user's own program for it. An opener that
+/// fails does so within moments; one still running then has done its job
+/// (some stay until the browser is closed).
+#[cfg(not(windows))]
+pub fn open(target: &std::ffi::OsStr) -> Result<(), String> {
+    let mut why = String::new();
+    for (program, args) in [("xdg-open", &[][..]), ("gio", &["open"][..])] {
+        let mut c = std::process::Command::new(program);
+        outside_appimage(&mut c);
+        let mut child = match c.args(args).arg(target).stdin(std::process::Stdio::null()).spawn() {
+            Ok(child) => child,
+            Err(e) => {
+                why = format!("{program}: {e}");
+                continue;
+            }
+        };
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        loop {
+            match child.try_wait() {
+                Ok(Some(s)) if s.success() => return Ok(()),
+                Ok(Some(s)) => {
+                    why = format!("{program}: {s}");
+                    break;
+                }
+                _ if std::time::Instant::now() >= end => {
+                    std::thread::spawn(move || child.wait());
+                    return Ok(());
+                }
+                _ => std::thread::sleep(std::time::Duration::from_millis(50)),
+            }
+        }
+    }
+    Err(why)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(not(windows))]
+    #[test]
+    fn programs_started_from_an_appimage_get_the_systems_libraries() {
+        let v = |k: &str, v: &str| (k.to_string(), v.to_string());
+        let vars = [v("LD_LIBRARY_PATH", "/tmp/.mount_S/usr/lib/:/tmp/.mount_S/lib/:"), v("PATH", "/tmp/.mount_S/usr/bin/:/usr/bin:/bin"), v("HOME", "/home/u")];
+        assert_eq!(without_dir("/tmp/.mount_S", vars.into_iter()), vec![("LD_LIBRARY_PATH".into(), None), ("PATH".into(), Some("/usr/bin:/bin".into()))]);
+    }
 
     fn msg(id: u32, opcode: u32, body: &[u8]) -> Vec<u8> {
         let mut v = id.to_ne_bytes().to_vec();

@@ -1,9 +1,9 @@
 <div align="center">
   <img src="docs/logo.png" width="128" alt="The Statusify logo" />
-  <h1>Statusify v3.5.2</h1>
+  <h1>Statusify v3.5.3</h1>
   <p><strong>Synced Spotify and YouTube Music lyrics on your Discord status. Free and open source, for Windows and Linux.</strong></p>
 
-  ![Statusify v3.5.2](https://img.shields.io/badge/Statusify-v3.5.2-brightgreen?style=for-the-badge)
+  ![Statusify v3.5.3](https://img.shields.io/badge/Statusify-v3.5.3-brightgreen?style=for-the-badge)
   ![Platform: Windows 10/11](https://img.shields.io/badge/Platform-Windows%2010%2F11-0078d6?style=for-the-badge)
   ![Platform: Linux](https://img.shields.io/badge/Platform-Linux-fcc624?style=for-the-badge&logo=linux&logoColor=black)
   ![License: MIT](https://img.shields.io/badge/License-MIT-yellow?style=for-the-badge)
@@ -33,13 +33,17 @@ Version 3 is a rewrite in Rust and [Tauri](https://tauri.app). It replaces the P
 
 ---
 
-## 🆕 What's New in v3.5.2
+## 🆕 What's New in v3.5.3
 
-**On Windows, install this one by hand.** In older versions, **Install update** closes Statusify and nothing happens. Quit Statusify (also from the icon next to the clock), then download and run [Statusify-Setup.exe](https://github.com/KurepaBoss/Statusify/releases/latest/download/Statusify-Setup.exe). Your settings and history stay. From this version on, the button works.
+**Hide the album name.** The last line of your status shows the album when no lyric needs it, which is easy to mistake for a lyric. Turn it off with **Settings → Discord → Show the album name**.
 
-**Updates finish by themselves.** The part of Statusify that runs inside Spotify is now updated together with the app, so you don't have to press **Set up…** again after an update. If Spotify was open, restart it when you like; Statusify shows a message until you do.
+**Fewer walls of text.** On fast songs Statusify now spreads the lines out more evenly, so three or more lines at once are rarer and less gets cut off with "…".
 
-**Backwards lyrics (fixed in v3.5.1).** If you come from an older version, this update fixes those too. Lyrics now come from Spotify, and from [LRCLIB](https://lrclib.net) when Spotify has none.
+**The window stays on one screen.** Statusify could come back stretched over two monitors, for example after closing it maximised.
+
+**Linux: links open again from the AppImage.** The links to the Discord Developer Portal and other pages, and the setup terminal, now start with your system's own libraries.
+
+**Coming from 3.5.1 or older on Windows? Install this one by hand.** There, **Install update** closes Statusify and nothing happens. Quit Statusify (also from the icon next to the clock), then download and run [Statusify-Setup.exe](https://github.com/KurepaBoss/Statusify/releases/latest/download/Statusify-Setup.exe). Your settings and history stay. After that, the button works.
 
 Notes for earlier versions are on the [Releases page](https://github.com/KurepaBoss/Statusify/releases).
 

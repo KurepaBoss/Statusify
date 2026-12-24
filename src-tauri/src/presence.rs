@@ -99,6 +99,8 @@ pub struct Settings {
     pub custom_image: String,
     /// A lyric too long for one line of the card goes on where the album is.
     pub wrap_lyrics: bool,
+    /// The album name on the card's third line, when no lyric needs it.
+    pub show_album: bool,
     /// Stars over swear words in the song, artist, album and lyric (`censor`).
     pub censor_swears: bool,
     pub instrumental_text: String,
@@ -167,6 +169,7 @@ impl Default for Settings {
             listen_button: true,
             custom_image: String::new(),
             wrap_lyrics: true,
+            show_album: true,
             censor_swears: false,
             instrumental_text: DEFAULT_INSTRUMENTAL.into(),
             offset_ms: 0,
@@ -186,6 +189,7 @@ impl Settings {
             s.listen_button = c.get_bool("preferences", "listen_button", true);
             s.custom_image = c.get_or("preferences", "custom_image", "").trim().to_string();
             s.wrap_lyrics = c.get_bool("preferences", "wrap_lyrics", true);
+            s.show_album = c.get_bool("preferences", "show_album", true);
             s.censor_swears = c.get_bool("preferences", "censor_swears", false);
             let t = c.get_or("preferences", "instrumental_text", "");
             if !t.is_empty() {
@@ -281,9 +285,11 @@ pub fn activity(a: &ActivityInput, s: &Settings, now_ms: i64) -> Value {
         "type": 2,
         "details": details,
         "status_display_type": if s.status_shows_song { STATUS_DISPLAY_DETAILS } else { STATUS_DISPLAY_NAME },
-        "assets": {"large_image": picture,
-                   "large_text": cut(&hover, 128)},
+        "assets": {"large_image": picture},
     });
+    if s.show_album {
+        act["assets"]["large_text"] = json!(cut(&hover, 128));
+    }
     let page = track_url(a.uri);
     if let (true, Some(url)) = (s.link_track, &page) {
         act["details_url"] = json!(url);
@@ -782,7 +788,7 @@ impl Presence {
             let hist: Vec<f64> = self.rl.iter().map(|x| pos - now.duration_since(*x).as_secs_f64() * 1000.0).collect();
             let wait = self.gate_until(known).map_or(0.0, |c| c.saturating_duration_since(now).as_secs_f64() * 1000.0);
             let room = snap.track.as_ref().map_or(MAX_STATE, |t| state_room(&s.state_template, &t.title, &t.artist, &t.album));
-            let lim = Limits { calls: RATE_CALLS, window_ms: RATE_WINDOW.as_secs_f64() * 1000.0, max_state: room, ..Default::default() };
+            let lim = Limits { calls: RATE_CALLS, window_ms: RATE_WINDOW.as_secs_f64() * 1000.0, max_state: room, even: true, ..Default::default() };
             self.upcoming = Some(plan::plan(&self.units, pos, &hist, &self.shown, pos + wait, lim));
             self.plan_anchor = (pos, now);
         }

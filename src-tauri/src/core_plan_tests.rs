@@ -103,6 +103,15 @@ fn whats_on_screen_is_not_resent() {
 }
 
 #[test]
+fn even_updates_beat_a_wall_of_three() {
+    // Seven lines, 2.5 s each, and five frames: 2+2+1+1+1, never 1+1+1+1+3.
+    let l = sheet(&[(0, "a"), (2500, "b"), (5000, "c"), (7500, "d"), (10000, "e"), (12500, "f"), (15000, "g"), (17500, "")]);
+    let units = build_units(&l, 20000, &[]);
+    let most = |even| plan(&units, 0.0, &[], &[], 0.0, Limits { even, ..Default::default() }).iter().map(|e| e.lines.len()).max();
+    assert_eq!(most(true), Some(2));
+}
+
+#[test]
 fn no_lyrics_is_one_title_publish() {
     let units = build_units(&Lyrics::none(), 100000, &[]);
     assert_eq!(units.len(), 1);
@@ -111,4 +120,75 @@ fn no_lyrics_is_one_title_publish() {
     assert_eq!(p[0].kind, Kind::Title);
     assert_eq!(p[0].t, 1500.0);
     assert_eq!(shown_for(&p[0]), vec![TITLE.to_string()]);
+}
+
+/// Replays saved songs through the planner and prints how readable the status
+/// was (`STATUSIFY_REPLAY_DB=history.db cargo test replay -- --ignored --nocapture`).
+#[test]
+#[ignore]
+fn replay_saved_songs() {
+    let db = rusqlite::Connection::open(std::env::var("STATUSIFY_REPLAY_DB").unwrap()).unwrap();
+    let mut q = db.prepare("SELECT synced FROM lyrics WHERE mode='synced'").unwrap();
+    let songs: Vec<Vec<Line>> = q.query_map([], |r| r.get::<_, String>(0)).unwrap().filter_map(|s| serde_json::from_str(&s.unwrap()).ok()).collect();
+    println!("{} songs", songs.len());
+    println!("{:<14}{:>8}{:>8}{:>8}{:>9}{:>7}{:>7}{:>7}{:>7}", "", "wrong%", "missed%", "cut%", "curcut%", "1L%", "2L%", "3L%", "4L+%");
+    let run = |name: &str, even: bool| {
+        let (mut total, mut wrong, mut cut, mut curcut) = (0f64, 0f64, 0f64, 0f64);
+        let (mut lines, mut missed, mut sizes) = (0usize, 0usize, [0usize; 4]);
+        for s in &songs {
+            let l = Lyrics { mode: "synced".into(), synced: s.clone(), plain: vec![], source: String::new() };
+            let dur = s.last().map_or(0, |x| x.start_ms + 5000);
+            let units = build_units(&l, dur, &crate::lyrics::instrumental_gaps(&l.synced, dur));
+            let lim = Limits { even, ..Default::default() };
+            let (mut pos, mut hist, mut shown) = (0f64, Vec::<f64>::new(), Vec::<String>::new());
+            let mut sent: Vec<Publish> = vec![];
+            while pos < dur as f64 {
+                match plan(&units, pos, &hist, &shown, pos, lim).into_iter().next() {
+                    Some(e) if e.t <= pos + PLAN_HORIZON_MS / 2.0 => {
+                        pos = e.t;
+                        hist.push(e.t);
+                        shown = shown_for(&e);
+                        sent.push(e);
+                    }
+                    _ => pos += PLAN_HORIZON_MS / 2.0,
+                }
+            }
+            for e in sent.iter().filter(|e| e.kind == Kind::Line) {
+                sizes[e.lines.len().min(4) - 1] += 1;
+            }
+            for u in units.iter().filter(|u| u.kind == Kind::Line) {
+                lines += 1;
+                total += (u.end - u.start) as f64;
+                let mut ok = 0f64;
+                for (i, e) in sent.iter().enumerate() {
+                    let (a, b) = (e.t.max(u.start as f64), sent.get(i + 1).map_or(1e18, |n| n.t).min(u.end as f64));
+                    if b <= a || !e.lines.contains(&u.text) {
+                        continue;
+                    }
+                    ok += b - a;
+                    let ls: Vec<&str> = e.lines.iter().map(String::as_str).collect();
+                    let (x, y) = crate::presence::wrap_lyric(&ls).unwrap_or((crate::lyrics::join_lines(&ls), String::new()));
+                    let vis = |s: &str| s.chars().take(crate::presence::CARD_LINE).collect::<String>();
+                    if vis(&x) != x || vis(&y) != y {
+                        cut += b - a;
+                        if !vis(&x).contains(&u.text) && !vis(&y).contains(&u.text) && u.text.chars().count() <= crate::presence::CARD_LINE {
+                            curcut += b - a;
+                        }
+                    }
+                }
+                wrong += (u.end - u.start) as f64 - ok;
+                missed += (ok <= 0.0) as usize;
+            }
+        }
+        let n: usize = sizes.iter().sum();
+        let p = |x: f64| 100.0 * x / total;
+        let g = |i: usize| 100.0 * sizes[i] as f64 / n as f64;
+        println!("{name:<14}{:>8.2}{:>8.2}{:>8.2}{:>9.2}{:>7.1}{:>7.1}{:>7.1}{:>7.1}", p(wrong), 100.0 * missed as f64 / lines as f64, p(cut), p(curcut), g(0), g(1), g(2), g(3));
+    };
+    std::thread::scope(|sc| {
+        let run = &run;
+        for (name, even) in [("linear", false), ("even", true)] {
+            sc.spawn(move || run(name, even));
+        }
+    });
 }

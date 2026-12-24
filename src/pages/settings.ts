@@ -1,7 +1,6 @@
 // Settings page (owner: shell agent). Port of the Python app's Settings page:
 // grouped cards, one control per row, everything saves as you change it.
 import { STATUS_PRESETS, DEFAULT_DETAILS, DEFAULT_STATE, presetOf, previewStatus } from "./settings_status";
-import { openUrl } from "@tauri-apps/plugin-opener";
 import { call, onSnapshot, player, position, seek, type Snapshot } from "../api";
 import { getPrefs, initTheme, onPrefs, refreshPrefs, setPrefs, type Prefs } from "./settings_theme";
 import { availableText, changelogText, checkFailedMessage, checkMessage, installLabel, shouldAutoShow, updateDescription, type CheckResult, type UpdateInfo } from "./settings_update";
@@ -46,6 +45,8 @@ function toast(msg: string, err = false) {
   toastTimer = window.setTimeout(() => toastEl.classList.remove("on"), err ? 6000 : 3500);
 }
 const fail = (e: unknown) => toast(String((e as any)?.message ?? e), true);
+/** Open a page in the browser; a failure says which address to type instead. */
+const openLink = (url: string) => call("shell", "open_link", { url }).catch(fail);
 
 type DialogBtn = { text: string; kind?: "primary" | "ghost"; run?: () => boolean | void | Promise<boolean | void> };
 function dialog(title: string, body: Node[], buttons: DialogBtn[]): HTMLElement {
@@ -316,7 +317,7 @@ async function installUpdate(u: UpdateInfo) {
     const r = await call<{ installed: boolean; open_url?: string; error?: string }>("core", "install_update");
     if (r.installed) return; // the installer takes over and Statusify restarts
     if (r.error) toast(r.error, true);
-    if (r.open_url) await openUrl(r.open_url);
+    if (r.open_url) await openLink(r.open_url);
   } catch (e) {
     fail(e);
   }
@@ -330,7 +331,7 @@ function updateDialog(u: UpdateInfo) {
     h("pre", "set-changelog", changelogText(u)),
   ], [
     { text: "Later", kind: "ghost", run: () => dismiss(u.tag) },
-    { text: "Release page", run: () => { void openUrl(u.url).catch(() => undefined); return false; } },
+    { text: "Release page", run: () => { void openLink(u.url); return false; } },
     { text: installLabel(u), kind: "primary", run: () => void installUpdate(u) },
   ]);
   back.classList.add("set-update");
@@ -736,6 +737,7 @@ function build(): HTMLElement {
     { title: "Link the song to Spotify", desc: "Clicking the title opens the track.", ctl: prefSwitch("link_track") },
     { title: "Show 'Listen on Spotify' button", desc: "Friends can open the track from your profile. Discord hides it from you.", ctl: prefSwitch("listen_button") },
     { title: "Long lyrics on two lines", desc: "Discord cuts long text off with \"…\". The rest of the lyric goes where the album name is.", ctl: prefSwitch("wrap_lyrics") },
+    { title: "Show the album name", desc: "On the last line of your status, when no lyric needs it. Turn it off if you keep mistaking it for a lyric.", ctl: prefSwitch("show_album") },
     { title: "Hide swear words", desc: "Your status shows f*** instead, in lyrics, song titles and names. English words only. The lyrics in Statusify itself stay as they are.", ctl: prefSwitch("censor_swears") },
     {
       title: "Your own picture",
@@ -988,7 +990,7 @@ function appIdDialog(firstRun: boolean) {
   link.href = "#";
   link.addEventListener("click", (e) => {
     e.preventDefault();
-    void openUrl("https://discord.com/developers/applications").catch(() => undefined);
+    void openLink("https://discord.com/developers/applications");
   });
   const steps = h("ol", "set-steps",
     h("li", "", "In the Developer Portal, click New Application."),
@@ -1077,7 +1079,7 @@ function guideDialog(player: Player) {
       a.href = "#";
       a.addEventListener("click", (e) => {
         e.preventDefault();
-        void openUrl(url).catch(() => undefined);
+        void openLink(url);
       });
       body.append(a);
     }
