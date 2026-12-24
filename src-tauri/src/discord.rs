@@ -586,7 +586,10 @@ mod tests {
             let _ = tx.send(Some(json!({"state": big})));
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
-        let r = tokio::time::timeout(Duration::from_secs(5), st_rx.recv()).await.expect("write timed out and dropped");
+        // Windows may take the first write into its own buffer; then nothing
+        // more is sent, and the answer that never comes is what ends it.
+        let limit = ACK_TIMEOUT + Duration::from_secs(5);
+        let r = tokio::time::timeout(limit, st_rx.recv()).await.expect("dropped, by the write or the missing answer");
         assert_eq!(r, Some(false));
         wait_for(|| l.error().starts_with("Discord pipe closed")).await;
     }
