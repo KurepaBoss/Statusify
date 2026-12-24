@@ -2,7 +2,7 @@
 // DOM and of imports so they are testable on their own
 // (tests/settings_guide.test.mjs, run with `node --test`).
 
-export type Player = "spotify" | "ytmusic";
+export type Player = "spotify" | "pear" | "ytmdesktop";
 export type Step = {
   title: string;
   text: string;
@@ -13,14 +13,19 @@ export type Step = {
 export type GuideState = {
   /** Spotify is connected through Spicetify. */
   spotify: boolean;
-  /** extras.ytmusic.status: off | searching | waiting | denied | connected */
+  /** extras.ytmusic.status: off | searching | locked | waiting | denied | connected */
   ytmusic: string;
+  /** The app that status is about: "" | pear | ytmdesktop */
+  app: string;
+  /** What ytmdesktop shows while it asks. */
+  code: string;
   /** Uri of the song Statusify is following, or "". */
   uri: string;
   linux: boolean;
 };
 
 export const PEAR_URL = "https://github.com/pear-devs/pear-desktop/releases/latest";
+export const YTMD_URL = "https://github.com/ytmdesktop/ytmdesktop/releases/latest";
 export const SPOTIFY_URL = "https://www.spotify.com/download/";
 export const SPICETIFY_URL = "https://spicetify.app/";
 
@@ -34,9 +39,31 @@ function settle(steps: Step[]): Step[] {
 }
 
 export function guideSteps(player: Player, s: GuideState): Step[] {
-  if (player === "ytmusic") {
-    const answered = s.ytmusic === "connected";
-    const found = answered || s.ytmusic === "waiting" || s.ytmusic === "denied";
+  if (player === "ytmdesktop") {
+    const mine = s.app === "ytmdesktop" ? s.ytmusic : "";
+    const answered = mine === "connected";
+    const open = answered || mine === "waiting" || mine === "denied";
+    return settle([
+      {
+        title: "Install YouTube Music Desktop App and open it",
+        text: "A free app made by the community. YouTube Music in a browser doesn't work.",
+        done: open || mine === "locked",
+        link: { text: "Download it ↗", url: YTMD_URL },
+      },
+      { title: "Turn on its Companion server", text: "In that app: Settings (the gear at the top), Integrations, Companion server.", done: open || mine === "locked" },
+      { title: "Turn on Enable companion authorization", text: "It's right under the Companion server switch. Then wait a few seconds.", done: open },
+      {
+        title: "Press Allow",
+        text: mine === "waiting" && s.code ? `The app asks about Statusify and shows the code ${s.code}. You have 30 seconds.` : "The app asks whether Statusify may connect. You have 30 seconds.",
+        done: answered,
+      },
+      { title: "Play a song", text: "Your status appears on Discord by itself.", done: answered && isYtMusic(s.uri) },
+    ]);
+  }
+  if (player === "pear") {
+    const mine = s.app === "pear" ? s.ytmusic : "";
+    const answered = mine === "connected";
+    const found = answered || mine === "waiting" || mine === "denied";
     return settle([
       {
         title: "Install Pear Desktop and open it",
@@ -82,11 +109,14 @@ export function guideSteps(player: Player, s: GuideState): Step[] {
 export function guideStatus(player: Player, s: GuideState, setupStarted: boolean): string {
   const steps = guideSteps(player, s);
   if (steps.every((x) => x.done)) return "All set. You can close this.";
-  if (player === "ytmusic") {
-    if (s.ytmusic === "connected") return "Connected. Now play a song.";
-    if (s.ytmusic === "waiting") return "Found Pear Desktop. Press Allow there.";
-    if (s.ytmusic === "denied") return "Pear Desktop said no. Press Ask again, then Allow.";
-    return "Looking for Pear Desktop…";
+  if (player !== "spotify") {
+    const name = player === "pear" ? "Pear Desktop" : "YouTube Music Desktop App";
+    const mine = s.app === player ? s.ytmusic : "";
+    if (mine === "connected") return "Connected. Now play a song.";
+    if (mine === "waiting") return `Found ${name}. Press Allow there.`;
+    if (mine === "denied") return `${name} didn't allow it. Press Ask again, then Allow.`;
+    if (mine === "locked") return "Found it. Now turn on Enable companion authorization.";
+    return `Looking for ${name}…`;
   }
   if (s.spotify) return "Connected. Now play a song.";
   return setupStarted ? "Setup is running. Follow the window that opened." : "";

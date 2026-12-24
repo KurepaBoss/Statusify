@@ -1,5 +1,5 @@
 //! YouTube Music, through Pear Desktop (github.com/pear-devs/pear-desktop)
-//! and its "API Server" plugin on 127.0.0.1:26538.
+//! and its "API Server" plugin on 127.0.0.1:26538. The other app is in ytmd.rs.
 //!
 //! `Translator` turns the plugin's messages into the ones the Spicetify
 //! bridge sends, so the engine does not know the difference. It is pure
@@ -43,6 +43,47 @@ const STALL: Duration = Duration::from_secs(3);
 const RETRY: Duration = Duration::from_secs(4);
 /// How long the user has to answer Pear Desktop's question.
 const ANSWER: Duration = Duration::from_secs(180);
+
+#[path = "ytmd.rs"]
+pub mod ytmd;
+
+/// The apps that can play YouTube Music for us.
+#[derive(Clone, Copy, PartialEq)]
+pub enum App {
+    Pear = 0,
+    Ytmd = 1,
+}
+
+/// Publishes extras.ytmusic {status, app, code}: how the connection to each
+/// app stands, and shows the one that got furthest.
+pub struct Board {
+    engine: Arc<Engine>,
+    seen: std::sync::Mutex<[(&'static str, String); 2]>,
+}
+
+impl Board {
+    pub fn new(engine: Arc<Engine>) -> Arc<Self> {
+        Arc::new(Board { engine, seen: std::sync::Mutex::new([("off", String::new()), ("off", String::new())]) })
+    }
+
+    pub fn set(&self, app: App, status: &'static str, code: &str) {
+        let mut g = self.seen.lock().unwrap();
+        let new = (status, code.to_string());
+        if g[app as usize] == new && self.engine.snapshot().extras.contains_key("ytmusic") {
+            return;
+        }
+        let name = |a: App| if a == App::Pear { "pear" } else { "ytmdesktop" };
+        if status != "off" && g[app as usize].0 != status {
+            crate::log(&format!("YouTube Music ({}): {status}", name(app)));
+        }
+        g[app as usize] = new;
+        let rank = |s: &str| ["off", "searching", "locked", "denied", "waiting", "connected"].iter().position(|x| *x == s);
+        let best = if rank(g[1].0) > rank(g[0].0) { App::Ytmd } else { App::Pear };
+        let (status, code) = &g[best as usize];
+        let app = if matches!(*status, "off" | "searching") { "" } else { name(best) };
+        self.engine.set_extra("ytmusic", json!({"status": status, "app": app, "code": code}));
+    }
+}
 
 #[derive(Clone, Debug, PartialEq)]
 struct Song {
@@ -98,6 +139,8 @@ pub struct Translator {
     /// The clock runs from an exactly known position.
     exact: bool,
     last_report: Instant,
+    /// Every reported position is exact, whole seconds too (ytmd.rs).
+    precise: bool,
     volume: f64,
     muted: bool,
     shuffle: bool,
@@ -115,6 +158,7 @@ impl Translator {
             anchor: (0.0, now),
             exact: false,
             last_report: now,
+            precise: false,
             volume: 1.0,
             muted: false,
             shuffle: false,
@@ -141,7 +185,7 @@ impl Translator {
         let ms = secs * 1000.0;
         let est = self.position(now);
         let lag = if self.exact { LAG_EXACT } else { LAG };
-        let p = if secs.fract() > 0.001 {
+        let p = if self.precise || secs.fract() > 0.001 {
             self.exact = true;
             ms
         } else if (est - (ms + (LAG.0 + LAG.1) / 2.0)).abs() > JUMP_MS {
@@ -208,6 +252,9 @@ impl Translator {
             "PLAYER_INFO" | "VIDEO_CHANGED" => {
                 let Some(song) = m.get("song").and_then(Song::from) else { return out };
                 if self.song.as_ref().is_some_and(|s| s.id == song.id) {
+                    if !self.announced {
+                        self.song = Some(song); // the album can come later
+                    }
                     return out;
                 }
                 let paused = m["song"].get("isPaused").and_then(|p| p.as_bool()).unwrap_or(false);
@@ -250,6 +297,9 @@ impl Translator {
                 // Rounded down here, so anything within that second is right.
                 let p = pos.map_or(est, |s| {
                     let ms = s * 1000.0;
+                    if self.precise || s.fract() > 0.001 {
+                        return ms;
+                    }
                     if (ms - 50.0..ms + JUMP_MS + 50.0).contains(&est) { est } else { ms + 500.0 }
                 });
                 self.anchor = (p, now);
@@ -353,20 +403,11 @@ fn enabled(e: &Engine) -> bool {
 }
 
 /// Keep a connection to Pear Desktop while the setting is on.
-pub async fn run(engine: Arc<Engine>, outbox: Outbox, base: String) {
+pub async fn run(engine: Arc<Engine>, outbox: Outbox, base: String, board: Arc<Board>) {
     let c = Client { http: reqwest::Client::builder().no_proxy().build().expect("http client"), base };
-    let mut shown = "";
     let mut refused = false;
     loop {
-        let mut status = |s: &'static str| {
-            if s != shown {
-                shown = s;
-                if s != "off" {
-                    crate::log(&format!("YouTube Music: {s}"));
-                }
-                engine.set_extra("ytmusic", json!({"status": s}));
-            }
-        };
+        let status = |s: &'static str| board.set(App::Pear, s, "");
         if !enabled(&engine) {
             refused = false;
             status("off");

@@ -93,6 +93,9 @@ pub struct Settings {
     pub status_shows_song: bool,
     pub link_track: bool,
     pub listen_button: bool,
+    /// Shown instead of every album cover: a link, or the name of a picture
+    /// uploaded to the Discord application. "" = the cover.
+    pub custom_image: String,
     pub instrumental_text: String,
     pub offset_ms: i64,
     /// What the two text lines of the status say (see `render_template`).
@@ -157,6 +160,7 @@ impl Default for Settings {
             status_shows_song: true,
             link_track: true,
             listen_button: true,
+            custom_image: String::new(),
             instrumental_text: DEFAULT_INSTRUMENTAL.into(),
             offset_ms: 0,
             details_template: DEFAULT_DETAILS_TEMPLATE.into(),
@@ -173,6 +177,7 @@ impl Settings {
             s.status_shows_song = c.get_bool("preferences", "status_shows_song", true);
             s.link_track = c.get_bool("preferences", "link_track", true);
             s.listen_button = c.get_bool("preferences", "listen_button", true);
+            s.custom_image = c.get_or("preferences", "custom_image", "").trim().to_string();
             let t = c.get_or("preferences", "instrumental_text", "");
             if !t.is_empty() {
                 s.instrumental_text = t;
@@ -233,11 +238,12 @@ pub fn activity(a: &ActivityInput, s: &Settings, now_ms: i64) -> Value {
         .find(|x| x.trim().chars().count() >= 2)
         .unwrap_or(&label)
         .to_string();
+    let picture = [s.custom_image.as_str(), a.art].into_iter().find(|x| !x.is_empty()).unwrap_or("spotify");
     let mut act = json!({
         "type": 2,
         "details": details,
         "status_display_type": if s.status_shows_song { STATUS_DISPLAY_DETAILS } else { STATUS_DISPLAY_NAME },
-        "assets": {"large_image": if a.art.is_empty() { "spotify" } else { a.art },
+        "assets": {"large_image": picture,
                    "large_text": cut(&hover, 128)},
     });
     let page = track_url(a.uri);

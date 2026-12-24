@@ -162,6 +162,8 @@
 .set-steps { margin: 0 0 8px; padding-left: 20px; font-size: 13px; color: var(--dim); line-height: 1.4; }
 .set-steps li { margin-bottom: 3px; }
 .set-dialog { max-height: calc(100vh - 32px); overflow-y: auto; }
+.set-picture { width: 28px; height: 28px; border-radius: 6px; object-fit: cover; }
+
 /* Setup guide */
 .set-dialog-btns .set-btn[hidden] { display: none; }
 .set-picks { display: grid; gap: 8px; margin: 10px 0; }

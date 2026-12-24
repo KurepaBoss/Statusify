@@ -177,7 +177,7 @@ async fn live_pear_desktop() {
     std::fs::write(dir.join("statusify.cfg"), "[preferences]\nytmusic = true\n").unwrap();
     let e = Engine::new(None, |_| {});
     e.set_config(Arc::new(crate::config::Config::open(&dir)));
-    tokio::spawn(run(e.clone(), Outbox::default(), BASE.into()));
+    tokio::spawn(run(e.clone(), Outbox::default(), BASE.into(), Board::new(e.clone())));
     let mut last = String::new();
     for _ in 0..400 {
         tokio::time::sleep(ms(100)).await;
