@@ -5,22 +5,6 @@
     await new Promise(r => setTimeout(r, 1000));
     console.log("[LyricsBridge] Loaded.");
 
-    // ── Spicy Lyrics API version ─────────────────────────────────
-    // Sent in the SpicyLyrics-Version header and the request body. The API is
-    // lenient about the exact value (6.1.1 is still accepted even though the
-    // live extension is on 6.3.x), so this does NOT need to track releases
-    // release-for-release.
-    //
-    // NOTE for future maintainers: the "lyrics silently came from Spotify"
-    // outage was NOT a version-pin problem. Spicy Lyrics 6.x changed the
-    // response *format* — queries[0] became a "_notice" object (pushing the
-    // result to a later index) and result.data became an SLObjPack-packed
-    // [valuesList, stream] payload instead of a plain object. The old parser
-    // read queries[0].result.data.Content, found nothing, and fell back to
-    // Spotify for every track. The fix lives in fetchSpicyLyrics/slUnpack
-    // below, not here. See: https://github.com/Spikerko/spicy-lyrics/releases
-    const SPICY_VERSION = "6.1.1";
-
     // Version of THIS bridge. Statusify compares the shipped file with the
     // copy injected into Spotify byte-for-byte, so any edit (this bump
     // included) makes it offer `spicetify apply`. 2.1: word/syllable timing,
@@ -29,16 +13,14 @@
     // announces them (not on the next 500 ms poll), a lyric request that hangs
     // is abandoned after 5-6 s (and at once when the track has moved on), and
     // the reconnect after a dropped socket backs off from 250 ms instead of
-    // waiting a flat 3 s.
-    const BRIDGE_VERSION = "2.3.0";
+    // waiting a flat 3 s. 2.4: lyrics come from Spotify only; Statusify itself
+    // asks LRCLIB when there are none.
+    const BRIDGE_VERSION = "2.4.0";
 
     let ws             = null;
     let reconnectTimer = null;
     let reconnectAttempt = 0;
     let lastTrackUri   = "";   // tracks what we last sent a track_change for
-    // Remembers why the last Spicy attempt failed, so the fallback can say so
-    // instead of silently downgrading.
-    let lastSpicyError = "";
 
     // ── In-memory storage for synced lyrics ──────────────────────
     let currentLyrics = null;  // { mode: "synced", synced: [{startMs, words}, ...], plain: [...] }
@@ -265,23 +247,6 @@
         }
     }
 
-    function getSpotifyToken() {
-        try {
-            const t = Spicetify.Platform.AuthorizationAPI._tokenProvider?._token?.accessToken
-                   || Spicetify.Platform.AuthorizationAPI._tokenProvider?.token?.accessToken
-                   || Spicetify.Platform.AuthorizationAPI?.token?.accessToken
-                   || Spicetify.Platform.Session?.accessToken
-                   || Spicetify._token?.accessToken
-                   || null;
-            if (!t) console.warn("[LyricsBridge] No token found. AuthorizationAPI keys:",
-                Object.keys(Spicetify.Platform?.AuthorizationAPI || {}));
-            return t;
-        } catch(e) {
-            console.warn("[LyricsBridge] Token error:", e.message);
-            return null;
-        }
-    }
-
     function getAlbumArt(item) {
         const uri = item.metadata?.["image_url"]
                  || item.metadata?.["image_xlarge_url"]
@@ -291,322 +256,9 @@
         return uri || item.album?.images?.[0]?.url || "";
     }
 
-    // ── SLObjPack decoder ────────────────────────────────────────
-    // Spicy Lyrics 6.x no longer returns lyrics as a plain JSON object:
-    // result.data is a packed payload [valuesList, stream] produced by the
-    // extension's own SLObjPack packer. This is a faithful port of its
-    // unpack() — https://github.com/Spikerko/spicy-lyrics, src/utils/objpack.ts
-    // — keeping the prototype-pollution guards (safeSet/forbidden keys) and
-    // the size/decode budgets intact. Not decoding this is why every Spicy
-    // call looked empty and the pipeline silently fell back to Spotify.
-    function slUnpack(packed) {
-        const L = { depth: 512, arrayLength: 1 << 20, objectKeys: 1 << 16,
-                    streamLength: 1 << 24, valuesLength: 1 << 22, decodeOps: 1 << 22 };
-        const FORBIDDEN = new Set(["__proto__", "constructor", "prototype"]);
-        if (!Array.isArray(packed) || packed.length !== 2) throw new Error("bad payload shell");
-        const valuesList = packed[0], stream = packed[1];
-        if (!Array.isArray(valuesList) || !Array.isArray(stream)) throw new Error("bad payload arrays");
-        if (valuesList.length > L.valuesLength) throw new Error("valuesList too big");
-        if (stream.length > L.streamLength) throw new Error("stream too big");
-        for (let i = 0; i < valuesList.length; i++) {
-            const v = valuesList[i]; if (v === null) continue; const t = typeof v;
-            if (t === "string" || t === "boolean") continue;
-            if (t === "number") { if (!Number.isFinite(v)) throw new Error("non-finite@" + i); continue; }
-            throw new Error("bad valuesList entry@" + i + " (" + t + ")");
-        }
-        const streamLen = stream.length, valuesLen = valuesList.length; let cursor = 0;
-        const readStream = () => { if (cursor >= streamLen) throw new Error("end of stream"); return stream[cursor++]; };
-        const resolvePointer = (p) => {
-            if (typeof p !== "number" || !Number.isInteger(p) || p < 0 || p >= valuesLen) throw new Error("bad ptr " + p);
-            return valuesList[p];
-        };
-        const readKey = () => {
-            const k = resolvePointer(readStream());
-            if (typeof k !== "string") throw new Error("key not string");
-            if (FORBIDDEN.has(k)) throw new Error("forbidden key");
-            return k;
-        };
-        const safeSet = (o, k, v) => Object.defineProperty(o, k, { value: v, writable: true, enumerable: true, configurable: true });
-        const validateCount = (n, max, label) => {
-            if (typeof n !== "number" || !Number.isInteger(n) || n < 0 || n > max) throw new Error("bad " + label + " count " + n);
-        };
-        const requireStream = (min, label) => { if (min > streamLen - cursor) throw new Error(label + " exceeds stream"); };
-        function decode(depth) {
-            if (depth > L.depth) throw new Error("max depth");
-            const op = readStream();
-            if (typeof op !== "number" || !Number.isInteger(op)) throw new Error("bad opcode " + op);
-            if (op >= 0) return resolvePointer(op);
-            switch (op) {
-                case -1: {
-                    const nk = readStream(); validateCount(nk, L.objectKeys, "object key"); requireStream(nk * 2, "object");
-                    const keys = new Array(nk); for (let i = 0; i < nk; i++) keys[i] = readKey();
-                    const obj = {}; for (let i = 0; i < nk; i++) safeSet(obj, keys[i], decode(depth + 1)); return obj;
-                }
-                case -2: {
-                    const ni = readStream(); validateCount(ni, L.arrayLength, "array item"); requireStream(ni, "array");
-                    const arr = new Array(ni); for (let i = 0; i < ni; i++) arr[i] = decode(depth + 1); return arr;
-                }
-                case -3: {
-                    const ni = readStream(); validateCount(ni, L.arrayLength, "schema item");
-                    const nk = readStream(); validateCount(nk, L.objectKeys, "schema key");
-                    if (ni * nk > L.decodeOps) throw new Error("schema budget");
-                    requireStream(nk + ni * nk, "schema array");
-                    const keys = new Array(nk); for (let i = 0; i < nk; i++) keys[i] = readKey();
-                    const arr = new Array(ni);
-                    for (let i = 0; i < ni; i++) { const obj = {}; for (let k = 0; k < nk; k++) safeSet(obj, keys[k], decode(depth + 1)); arr[i] = obj; }
-                    return arr;
-                }
-                case -4: return [];
-                case -5: return [decode(depth + 1)];
-                case -6: return {};
-                default: throw new Error("unknown opcode " + op);
-            }
-        }
-        const result = decode(0);
-        if (cursor !== streamLen) throw new Error("extra data (" + cursor + "/" + streamLen + ")");
-        return result;
-    }
-
-    // Seconds (Spicy's unit) → integer ms; 0 when missing or not a number.
-    function secToMs(s) {
-        const n = Number(s);
-        return Number.isFinite(n) && n > 0 ? Math.round(n * 1000) : 0;
-    }
-
-    // Spicy "Syllable" entries → [[startMs, endMs, text], ...] whose texts
-    // concatenate to exactly `lineText` (a trailing space ends a word).
-    // Word boundaries come from IsPartOfWord (false = last syllable of its
-    // word) or a trailing space in Text; if that doesn't reproduce the line,
-    // try "every syllable is a word" (older payloads). No match → null, and
-    // the line simply ships without `syl`.
-    function buildSyllables(syls, lineText) {
-        if (!Array.isArray(syls) || !syls.length) return null;
-        const strategies = [
-            (s, raw) => /\s$/.test(raw) || s.IsPartOfWord === false || s.isPartOfWord === false,
-            (s, raw) => !(s.IsPartOfWord === true || s.isPartOfWord === true),
-        ];
-        for (const endsWord of strategies) {
-            const out = [];
-            let ok = true;
-            for (let i = 0; i < syls.length; i++) {
-                const s   = syls[i] || {};
-                const raw = String(s.Text ?? "");
-                let t = raw.trim();
-                if (!t) { ok = false; break; }
-                if (i < syls.length - 1 && endsWord(s, raw)) t += " ";
-                const st = secToMs(s.StartTime);
-                const en = Math.max(st, secToMs(s.EndTime));
-                out.push([st, en, t]);
-            }
-            if (ok && out.map(p => p[2]).join("") === lineText) return out;
-        }
-        return null;
-    }
-
-    // Parse a DECODED Spicy lyrics object ({ Type, Content, ... }) into the
-    // { mode, synced, plain } shape the RPC loop consumes.
-    function parseSpicyLyrics(result) {
-        if (!result?.Content?.length) return null;
-
-        const type    = result.Type;
-        const content = result.Content;
-        const synced  = [];
-
-        if (type === "Syllable") {
-            // Each Content entry is one display line.
-            // Priority for reconstructing line text:
-            //   1. entry.Text      — full line text Spicy attaches to the Content entry
-            //   2. lead.Text       — full line text on the Lead object (less common)
-            //   3. syllable join   — concatenate syllable Text fields with a space between
-            //                        each one (simple, reliable, avoids smashed words)
-            for (const entry of content) {
-                if (entry.Type !== "Vocal") continue;
-                const lead = entry.Lead;
-                if (!lead?.Syllables?.length) continue;
-
-                // 1. Content-level text (most reliable)
-                let text = (entry.Text || "").trim();
-
-                // 2. Lead-level text
-                if (!text) text = (lead.Text || "").trim();
-
-                // 3. Join syllables — no space between syllables of the same word.
-                // Spotify marks the last syllable of each word with IsPartOfWord=false
-                // or a trailing space in the Text field. We detect a word boundary by
-                // checking if the syllable's Text ends with a space, or if the API flag
-                // IsPartOfWord is explicitly false (varies by API version).
-                if (!text) {
-                    const parts = [];
-                    for (let i = 0; i < lead.Syllables.length; i++) {
-                        const syl  = lead.Syllables[i];
-                        const raw  = syl.Text || "";
-                        // A trailing space in the raw text signals end-of-word
-                        const endsWord = raw.endsWith(" ") ||
-                                         syl.IsPartOfWord === false ||
-                                         syl.isPartOfWord === false ||
-                                         i === lead.Syllables.length - 1;
-                        parts.push(raw.trimEnd());
-                        if (endsWord && i < lead.Syllables.length - 1) {
-                            parts.push(" ");
-                        }
-                    }
-                    text = parts.join("").trim();
-                }
-
-                if (!text || text === "♪") continue;
-                const startMs = Math.round((lead.StartTime || lead.Syllables[0]?.StartTime || 0) * 1000);
-                const line = { startMs, words: text };
-                const lastSyl = lead.Syllables[lead.Syllables.length - 1];
-                const endMs = secToMs(lead.EndTime ?? lastSyl?.EndTime);
-                if (endMs > startMs) line.endMs = endMs;
-                // Word/syllable timing, kept only when it reproduces the line
-                // text exactly — a half-matching karaoke track is worse than
-                // plain line sync.
-                const syl = buildSyllables(lead.Syllables, text);
-                if (syl) line.syl = syl;
-                synced.push(line);
-            }
-        } else if (type === "Line") {
-            for (const entry of content) {
-                if (entry.Type !== "Vocal") continue;
-                const text = (entry.Text || "").trim();
-                if (!text || text === "♪") continue;
-                const startMs = Math.round((entry.StartTime || 0) * 1000);
-                const line = { startMs, words: text };
-                const endMs = secToMs(entry.EndTime);
-                if (endMs > startMs) line.endMs = endMs;
-                synced.push(line);
-            }
-        }
-
-        if (!synced.length) return null;
-        console.log(`[LyricsBridge] Parsed ${synced.length} lines (${type}) from Spicy Lyrics`);
-        return { mode: "synced", synced, plain: [] };
-    }
-
     // A lyric request that has not answered by then is abandoned. The color-lyrics
     // call used to hang ~30 s and the retry doubled it (a 'none' verdict ~66 s in).
-    const SPICY_TIMEOUT_MS  = 6000;
     const COSMOS_TIMEOUT_MS = 5000;
-
-    // The signal a request runs under: it ends after `ms`, or as soon as the
-    // fetch it belongs to is abandoned (`parent`, see sendTrackAndLyrics).
-    function requestSignal(parent, ms) {
-        const timeout = AbortSignal.timeout(ms);
-        if (!parent) return timeout;
-        if (typeof AbortSignal.any === "function") return AbortSignal.any([parent, timeout]);
-        const c = new AbortController();
-        const end = () => c.abort(parent.aborted ? parent.reason : timeout.reason);
-        parent.addEventListener("abort", end, { once: true });
-        timeout.addEventListener("abort", end, { once: true });
-        return c.signal;
-    }
-
-    // `pass` is filled in for the caller: timedOut when a request hung,
-    // noToken when Spicy could not even be asked. `signal` ends the fetch
-    // when the track it is for is no longer playing.
-    async function fetchSpicyLyrics(trackUri, quiet = false, pass = {}, signal = null) {
-        if (signal?.aborted) return null;
-        // quiet: a background prefetch — no log lines, and it must not
-        // overwrite lastSpicyError, which belongs to the playing track.
-        const note = (m) => { if (!quiet) lastSpicyError = m; };
-        const dbg  = (m) => { if (!quiet) send({ type: "lyrics_debug", message: m }); };
-        const trackId = trackUri.split(":").pop();
-        const token   = getSpotifyToken();
-        note("");
-        if (!token) {
-            pass.noToken = true;
-            note("no Spotify auth token yet");
-            console.warn("[LyricsBridge] No Spotify token.");
-            dbg("Spicy skipped — no Spotify auth token yet");
-            return null;
-        }
-        try {
-            const resp = await fetch("https://api.spicylyrics.org/query", {
-                signal:  requestSignal(signal, SPICY_TIMEOUT_MS),
-                method:  "POST",
-                headers: {
-                    "Content-Type":        "application/json",
-                    "SpicyLyrics-Version": SPICY_VERSION,
-                    "X-mode":              "2",
-                    "SpicyLyrics-WebAuth": `Bearer ${token}`,
-                },
-                body: JSON.stringify({
-                    queries: [{ operation: "lyrics", variables: { id: trackId, auth: "SpicyLyrics-WebAuth" }}],
-                    client:  { version: SPICY_VERSION }
-                })
-            });
-            if (resp.status !== 200) {
-                note(`HTTP ${resp.status}`);
-                // 400/403/426 here almost always means SPICY_VERSION is stale.
-                const hint = (resp.status === 400 || resp.status === 403 || resp.status === 426)
-                    ? ` — SPICY_VERSION ${SPICY_VERSION} may be outdated`
-                    : "";
-                console.warn("[LyricsBridge] Spicy API returned status:", resp.status);
-                dbg(`Spicy API HTTP ${resp.status}${hint}`);
-                return null;
-            }
-            const data = await resp.json();
-
-            // The response envelope changed in Spicy Lyrics 6.x, in two ways
-            // that each independently broke the old parser:
-            //   1. queries[0] is now a legal "_notice" string object, so the
-            //      lyrics result is no longer at a fixed index — it must be
-            //      found by its operation name.
-            //   2. result.data is no longer a plain { Type, Content } object;
-            //      it is an SLObjPack packed payload [valuesList, stream] that
-            //      has to be unpacked first.
-            // On failure the query still answers HTTP 200, carrying the real
-            // status per-query as result.httpStatus / result.error instead of
-            // a packed payload.
-            const query = Array.isArray(data?.queries)
-                ? data.queries.find(x => x && x.operation === "lyrics")
-                : null;
-            const qres  = query?.result;
-            const inner = qres?.httpStatus;
-            const err   = qres?.error || qres?.data?.error;
-            if (!qres || err || (inner && inner !== 200)) {
-                note(err
-                    ? `${inner || "error"}: ${err}`
-                    : (inner ? `inner ${inner}` : "no lyrics query in response"));
-                // 401/403 here is an auth problem, NOT a missing-lyrics one.
-                const hint = (inner === 401 || inner === 403)
-                    ? " — auth rejected, not a missing-lyrics problem"
-                    : "";
-                console.warn("[LyricsBridge] Spicy query failed:", trackId, inner, err);
-                dbg(`Spicy ${inner || "error"} for ${trackId}: ${err || lastSpicyError}${hint}`);
-                return null;
-            }
-
-            // Decode the packed payload back into the lyrics object.
-            let lyricsObj;
-            try {
-                lyricsObj = slUnpack(qres.data);
-            } catch (e) {
-                note(`decode failed: ${e.message}`);
-                console.warn("[LyricsBridge] SLObjPack decode failed:", trackId, e.message);
-                dbg(`Spicy decode failed for ${trackId}: ${e.message}`);
-                return null;
-            }
-
-            const result = parseSpicyLyrics(lyricsObj);
-            if (!result) {
-                // Genuinely nothing to parse — this really is a catalogue miss.
-                console.warn("[LyricsBridge] Spicy returned no content:", trackId,
-                    "type:", lyricsObj?.Type);
-                note("no lyrics in Spicy catalogue");
-                dbg(`Spicy: no lyrics for ${trackId} (type: ${lyricsObj?.Type || "none"})`);
-            }
-            return result;
-        } catch(e) {
-            if (signal?.aborted) return null;   // the track moved on: nobody wants this any more
-            if (e?.name === "TimeoutError") pass.timedOut = true;
-            note(e.message || "network error");
-            console.warn("[LyricsBridge] Spicy fetch failed:", e.message);
-            dbg(`Spicy fetch error: ${e.message}`);
-            return null;
-        }
-    }
 
     // CosmosAsync fails with "Resolver not found!" until Spotify's internal
     // request router has started. Every Spotify-fallback failure in the logs
@@ -651,6 +303,9 @@
         }
     }
 
+    // `pass` is filled in for the caller: timedOut when the request hung.
+    // `signal` ends the fetch when the track it is for is no longer playing.
+    // quiet: a background prefetch, which writes no log lines.
     async function fetchSpotifyLyrics(trackUri, quiet = false, pass = {}, signal = null) {
         const trackId = trackUri.split(":").pop();
         const dbg = (m) => { if (!quiet) send({ type: "lyrics_debug", message: m }); };
@@ -699,8 +354,8 @@
     // AbortController of its fetch: keeps a track from being fetched twice at
     // once, and lets a track change abandon the fetch of the track before it.
     // Every track change starts its fetch at once (songchange runs tick()), so
-    // skipping through tracks would otherwise leave a Spicy request, and a
-    // color-lyrics request behind it, running for every skipped song.
+    // skipping through tracks would otherwise leave a color-lyrics request
+    // running for every skipped song.
     const fetchingUris = new Map();
 
     function abandonStaleFetches(keepUri) {
@@ -712,27 +367,14 @@
     }
 
     // How many times to look for lyrics before giving up, and how long to wait
-    // between tries. Spotify's auth token often isn't ready in the first few
-    // seconds after startup, and the Spicy API needs a valid token too.
+    // between tries: Spotify often isn't ready in the first few seconds after
+    // startup.
     const LYRIC_ATTEMPTS  = 2;
     const LYRIC_RETRY_MS  = 3000;
 
-    // One pass over both lyric sources. Returns { lyrics, source } or null.
     async function fetchLyricsOnce(trackUri, quiet = false, pass = {}, signal = null) {
-        // Try Spicy first; fall back to Spotify's own color-lyrics API if Spicy
-        // returns nothing (song not in their catalogue, network error, etc.).
-        let lyrics = await fetchSpicyLyrics(trackUri, quiet, pass, signal);
-        if (lyrics) return { lyrics, source: "Spicy" };
-        if (signal?.aborted) return null;
-
-        // Never downgrade silently. Falling back to Spotify used to be
-        // invisible, so a permanently broken Spicy path looked like normal
-        // operation for months.
-        if (!quiet)
-            send({ type: "lyrics_debug",
-                   message: `Spicy unavailable (${lastSpicyError || "unknown"}) — falling back to Spotify` });
-        lyrics = await fetchSpotifyLyrics(trackUri, quiet, pass, signal);
-        return lyrics ? { lyrics, source: "Spotify (Spicy fallback)" } : null;
+        const lyrics = await fetchSpotifyLyrics(trackUri, quiet, pass, signal);
+        return lyrics ? { lyrics, source: "Spotify" } : null;
     }
 
     async function sendTrackAndLyrics(item) {
@@ -787,9 +429,9 @@
                 found = await fetchLyricsOnce(trackUri, false, pass, ctl.signal);
                 if (abandoned()) return;   // the track moved on: its lyrics are nobody's business now
                 if (found) break;
-                // The retry is for an auth token that was not ready yet. A
-                // request that hung is not that, and would only hang again.
-                if (pass.timedOut && !pass.noToken) break;
+                // The retry is for a Spotify that was not ready yet. A request
+                // that hung is not that, and would only hang again.
+                if (pass.timedOut) break;
             }
 
             if (!found) {

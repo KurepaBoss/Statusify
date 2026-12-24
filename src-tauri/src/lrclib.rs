@@ -1,4 +1,4 @@
-//! lrclib.net search — the third lyric source after Spicy and Spotify.
+//! lrclib.net search — the lyric source after Spotify's own.
 
 use crate::lyrics::{clean_title, pick_lrclib, Lyrics};
 use std::time::Duration;

@@ -94,8 +94,10 @@ globalThis.Spicetify = {
         : new Promise((res) => setTimeout(() => res(lyricsFor(url)), 100)),
   },
 };
-// Spicy's API answers 500 at once, so the bridge falls through to the stubbed Spotify path.
-globalThis.fetch = async () => ({ status: 500, json: async () => ({}) });
+// The bridge has no business on the network: everything goes through Spotify's client.
+globalThis.fetch = async (url) => {
+  throw new Error(`unexpected request: ${url}`);
+};
 
 vm.runInThisContext(src, { filename: "lyrics-bridge.js" });
 

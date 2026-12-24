@@ -295,6 +295,9 @@ pub fn lyrics_from_raw(m: &Value, default_src: &str) -> Option<Lyrics> {
         return None;
     }
     let src = m.get("source").and_then(|x| x.as_str()).unwrap_or(default_src);
+    if crate::lyrics::is_withdrawn(src) {
+        return None;
+    }
     Some(Lyrics { mode: mode.into(), synced, plain, source: src.into() })
 }
 
@@ -478,9 +481,10 @@ mod tests {
 
     #[test]
     fn raw_lyrics_for_the_stash() {
-        let m = json!({"mode": "synced", "source": "Spicy", "synced": [{"startMs": 1, "words": "a"}], "plain": []});
+        let m = json!({"mode": "synced", "source": "Spotify", "synced": [{"startMs": 1, "words": "a"}], "plain": []});
         let l = lyrics_from_raw(&m, "x").unwrap();
-        assert_eq!((l.mode.as_str(), l.source.as_str(), l.synced.len()), ("synced", "Spicy", 1));
+        assert_eq!((l.mode.as_str(), l.source.as_str(), l.synced.len()), ("synced", "Spotify", 1));
+        assert!(lyrics_from_raw(&json!({"mode": "synced", "source": "Spicy", "synced": [{"startMs": 1, "words": "a"}]}), "x").is_none());
         assert!(lyrics_from_raw(&json!({"mode": "none"}), "x").is_none());
         assert!(lyrics_from_raw(&json!({"mode": "plain", "plain": []}), "x").is_none());
         assert_eq!(lyrics_from_raw(&json!({"mode": "plain", "plain": ["a"]}), "Spotify").unwrap().source, "Spotify");

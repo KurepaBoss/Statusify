@@ -26,7 +26,7 @@ To check a download, put the release's `SHA256SUMS.txt` beside it and run
 ## Spotify: with Spicetify, or without
 
 **With Spicetify** (recommended) Statusify gets everything: Spotify's own
-synced lyrics with word timing, the queue, the like button, and changes within
+synced lyrics, the queue, the like button, and changes within
 a millisecond. Install [Spicetify](https://spicetify.app) first, then press
 **Settings → Spotify lyrics → Set up…**. A terminal opens (your `$TERMINAL`,
 else the first terminal emulator found), adds Statusify's bridge to Spicetify's

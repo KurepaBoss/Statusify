@@ -9,7 +9,7 @@ fn sheet(lines: &[(i64, &str)]) -> Lyrics {
         mode: "synced".into(),
         synced: lines.iter().map(|&(s, w)| Line { start_ms: s, words: w.into() }).collect(),
         plain: vec![],
-        source: "Spicy".into(),
+        source: "Spotify".into(),
     }
 }
 

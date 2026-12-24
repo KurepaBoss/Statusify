@@ -22,23 +22,20 @@ const LYRICS = {
   lyrics: { syncType: "LINE_SYNCED", lines: [{ startTimeMs: "0", words: "first line", endTimeMs: "0" }, { startTimeMs: "5000", words: "second line", endTimeMs: "0" }] },
 };
 const quickLyrics = () => new Promise((res) => setTimeout(() => res(LYRICS), 100));
-const spicy500 = async () => ({ status: 500, json: async () => ({}) });
 
 /** Start the bridge (it waits 1 s on fake time first) with the given stubs. */
-async function boot(t, { cosmos = quickLyrics, fetchStub = spicy500, token = "tok" } = {}) {
+async function boot(t, { cosmos = quickLyrics } = {}) {
   const saved = {};
   for (const k of ["WebSocket", "Spicetify", "fetch", "console", "Worker"]) saved[k] = Object.getOwnPropertyDescriptor(globalThis, k);
-  const savedTimeout = AbortSignal.timeout;
   const log = console.log;
   mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"], now: 1_000_000 });
   t.after(() => {
     mock.timers.reset();
-    AbortSignal.timeout = savedTimeout;
     for (const [k, d] of Object.entries(saved)) d ? Object.defineProperty(globalThis, k, d) : delete globalThis[k];
     console.log = log;
   });
 
-  const b = { sent: [], sockets: [], listeners: {}, playing: true, pos: 0, abortTimeouts: [] };
+  const b = { sent: [], sockets: [], listeners: {}, playing: true, pos: 0, fetched: [] };
   b.advance = async (ms) => {
     for (let spent = 0; spent < ms; spent += 10) {
       mock.timers.tick(Math.min(10, ms - spent));
@@ -93,12 +90,6 @@ async function boot(t, { cosmos = quickLyrics, fetchStub = spicy500, token = "to
     seek() {},
     addEventListener: (type, f) => (b.listeners[type] ||= []).push(f),
   };
-  AbortSignal.timeout = (ms) => {
-    b.abortTimeouts.push(ms);
-    const c = new AbortController();
-    setTimeout(() => c.abort(new DOMException("timed out", "TimeoutError")), ms);
-    return c.signal;
-  };
   console.log = console.warn = console.info = () => {};
   globalThis.WebSocket = FakeWS;
   globalThis.Worker = class {
@@ -106,11 +97,16 @@ async function boot(t, { cosmos = quickLyrics, fetchStub = spicy500, token = "to
       b.worker = this;
     }
   };
-  globalThis.fetch = fetchStub;
+  // The bridge asks Spotify's own client only: no other server.
+  globalThis.fetch = async (url) => {
+    b.fetched.push(String(url));
+    throw new Error("no network");
+  };
+  t.after(() => assert.deepEqual(b.fetched, [], "the bridge made a request of its own"));
   globalThis.Spicetify = {
     Player: b.player,
     Queue: { nextTracks: [] },
-    Platform: { AuthorizationAPI: { _tokenProvider: { _token: { accessToken: token } } }, PlayerAPI: {} },
+    Platform: { PlayerAPI: {} },
     CosmosAsync: { get: cosmos },
   };
   vm.runInThisContext(SRC);
@@ -176,29 +172,15 @@ test("a hung color-lyrics request is abandoned after 5 s and not retried", async
   assert.ok(!b.of("lyrics_debug").some((m) => /retrying/.test(m.message)));
 });
 
-test("a timeout while there is no auth token is still retried", async (t) => {
-  const b = await boot(t, { cosmos: () => new Promise(() => {}), token: null });
+test("lyrics come from Spotify alone, named as such", async (t) => {
+  const urls = [];
+  const b = await boot(t, { cosmos: (url) => (urls.push(url), quickLyrics()) });
   b.open();
-  await b.advance(6000);
-  assert.ok(b.of("lyrics_debug").some((m) => /retrying/.test(m.message)), "second try announced");
-  assert.equal(b.of("lyrics").length, 0);
-  await b.advance(9000); // 5 s + 3 s + 5 s
-  assert.equal(b.of("lyrics").length, 1);
-  assert.equal(b.of("lyrics")[0].mode, "none");
-});
-
-test("a Spicy request that hangs is abandoned after 6 s and Spotify's lyrics are used", async (t) => {
-  const hang = (url, init) => new Promise((_, rej) => init.signal.addEventListener("abort", () => rej(init.signal.reason)));
-  const b = await boot(t, { fetchStub: hang });
-  b.open();
-  await b.advance(5800);
-  assert.equal(b.of("lyrics").length, 0);
-  assert.deepEqual(b.abortTimeouts, [6000]);
   await b.advance(500);
-  const l = b.of("lyrics");
-  assert.equal(l.length, 1);
-  assert.equal(l[0].mode, "synced");
-  assert.match(l[0].source, /Spotify/);
+  assert.equal(b.of("lyrics")[0].source, "Spotify");
+  assert.deepEqual(b.of("lyrics")[0].synced.map((l) => l.words), ["first line", "second line"]);
+  assert.equal(urls.length, 1);
+  assert.equal(new URL(urls[0]).host, "spclient.wg.spotify.com");
 });
 
 test("a fast 'Resolver not found' is still waited out while Spotify starts up", async (t) => {
@@ -283,22 +265,15 @@ test("a listener that throws cannot be left to the dispatcher: events never prod
   assert.equal(unhandled, 0);
 });
 
-/** A Spicy request that never answers until it is aborted; records each signal. */
-function hangingSpicy(signals) {
-  return (url, init) => {
-    signals.push(init.signal);
-    return new Promise((_, rej) => init.signal.addEventListener("abort", () => rej(init.signal.reason)));
-  };
-}
+/** Spotify answers after `ms`; records the track of each request. */
+const slowLyrics = (asked, ms = 1500) => (url) => {
+  asked.push(url.match(/track\/(\w+)\?/)[1]);
+  return new Promise((res) => setTimeout(() => res(LYRICS), ms));
+};
 
 test("a skip burst abandons the lyric requests of every skipped track", async (t) => {
-  const signals = [];
-  const cosmosUrls = [];
-  const cosmos = (url) => {
-    cosmosUrls.push(url);
-    return quickLyrics();
-  };
-  const b = await boot(t, { fetchStub: hangingSpicy(signals), cosmos });
+  const asked = [];
+  const b = await boot(t, { cosmos: slowLyrics(asked) });
   b.open();
   await b.advance(200);
   for (let n = 2; n <= 6; n++) {
@@ -307,21 +282,17 @@ test("a skip burst abandons the lyric requests of every skipped track", async (t
     await b.advance(100);
   }
   assert.equal(b.of("track_change").length, 6, "every change is still reported at once");
-  assert.equal(signals.length, 6, "each track started its request");
-  assert.deepEqual(signals.map((s) => s.aborted), [true, true, true, true, true, false], "only the playing track's request is still wanted");
-  // the playing track's Spicy request times out; Spotify answers for it
+  assert.deepEqual(asked, ["t1", "t2", "t3", "t4", "t5", "t6"], "each track started its request");
   await b.advance(7000);
   const l = b.of("lyrics");
   assert.equal(l.length, 1, "no lyrics message for a song that is not playing");
   assert.equal(l[0].track_uri, "spotify:track:t6");
-  assert.equal(cosmosUrls.length, 1, "and no Spotify fallback for the skipped ones");
-  assert.match(cosmosUrls[0], /\/t6\?/);
+  assert.equal(asked.length, 6, "and nothing is asked again");
   assert.ok(!b.of("lyrics_debug").some((m) => /Track [1-5]\b/.test(m.message)), "nothing is said about the skipped tracks");
 });
 
 test("a skipped track's hanging color-lyrics request is dropped, not waited out", async (t) => {
-  // Spicy has no lyrics, Spotify's endpoint hangs: without cancelling, every
-  // skipped track still delivers its own 'none' verdict after 5 s.
+  // Spotify's endpoint hangs: without cancelling, every skipped track still delivers its own 'none' verdict after 5 s.
   const b = await boot(t, { cosmos: () => new Promise(() => {}) });
   b.open();
   await b.advance(200);
@@ -338,8 +309,8 @@ test("a skipped track's hanging color-lyrics request is dropped, not waited out"
 });
 
 test("skipping on and coming back to a track fetches it again", async (t) => {
-  const signals = [];
-  const b = await boot(t, { fetchStub: hangingSpicy(signals) });
+  const asked = [];
+  const b = await boot(t, { cosmos: slowLyrics(asked) });
   b.open();
   await b.advance(200);
   b.setTrack(2);
@@ -351,23 +322,20 @@ test("skipping on and coming back to a track fetches it again", async (t) => {
   const l = b.of("lyrics");
   assert.deepEqual(l.map((m) => m.track_uri), ["spotify:track:t1"], "the track that is playing gets its lyrics, once");
   assert.equal(l[0].mode, "synced");
-  assert.equal(signals.length, 3, "track 1, track 2, track 1 again");
+  assert.deepEqual(asked, ["t1", "t2", "t1"]);
 });
 
 test("when the track is gone (queue ended, an ad break) its lyric request is abandoned at once", async (t) => {
   // Spicetify's wrapper sets Player.data to null when the new state has no
   // item, and still fires songchange: tick() has nothing to start, so only the
   // listener can cancel the request that is still running.
-  const signals = [];
-  const b = await boot(t, { fetchStub: hangingSpicy(signals) });
+  const asked = [];
+  const b = await boot(t, { cosmos: slowLyrics(asked) });
   b.open();
   await b.advance(200);
-  assert.equal(signals.length, 1);
-  assert.equal(signals[0].aborted, false);
+  assert.deepEqual(asked, ["t1"]);
   b.player.data = null;
   b.fire("songchange");
-  await b.advance(0);
-  assert.equal(signals[0].aborted, true);
   await b.advance(7000);
   assert.equal(b.of("lyrics").length, 0, "nothing is sent for a track that is no longer there");
 });
@@ -375,17 +343,16 @@ test("when the track is gone (queue ended, an ad break) its lyric request is aba
 test("a track change that only the 500 ms poll notices also abandons the request of the track before", async (t) => {
   // No songchange here (a missed event): the poll starts the new track's fetch,
   // and that start must be what cancels the old one.
-  const signals = [];
-  const b = await boot(t, { fetchStub: hangingSpicy(signals) });
+  const asked = [];
+  const b = await boot(t, { cosmos: slowLyrics(asked) });
   b.open();
   await b.advance(200);
-  assert.equal(signals.length, 1);
   b.setTrack(2);
   await b.advance(600);
   assert.equal(b.of("track_change").at(-1).track_uri, "spotify:track:t2");
-  assert.equal(signals.length, 2);
-  assert.equal(signals[0].aborted, true);
-  assert.equal(signals[1].aborted, false);
+  assert.deepEqual(asked, ["t1", "t2"]);
+  await b.advance(7000);
+  assert.deepEqual(b.of("lyrics").map((m) => m.track_uri), ["spotify:track:t2"]);
 });
 
 // ── Position: the clock against what is really heard ─────────

@@ -1,9 +1,9 @@
 <div align="center">
   <img src="docs/logo.png" width="128" alt="The Statusify logo" />
-  <h1>Statusify v3.5.0</h1>
+  <h1>Statusify v3.5.1</h1>
   <p><strong>Synced Spotify and YouTube Music lyrics on your Discord status. Free and open source, for Windows and Linux.</strong></p>
 
-  ![Statusify v3.5.0](https://img.shields.io/badge/Statusify-v3.5.0-brightgreen?style=for-the-badge)
+  ![Statusify v3.5.1](https://img.shields.io/badge/Statusify-v3.5.1-brightgreen?style=for-the-badge)
   ![Platform: Windows 10/11](https://img.shields.io/badge/Platform-Windows%2010%2F11-0078d6?style=for-the-badge)
   ![Platform: Linux](https://img.shields.io/badge/Platform-Linux-fcc624?style=for-the-badge&logo=linux&logoColor=black)
   ![License: MIT](https://img.shields.io/badge/License-MIT-yellow?style=for-the-badge)
@@ -33,11 +33,13 @@ Version 3 is a rewrite in Rust and [Tauri](https://tauri.app). It replaces the P
 
 ---
 
-## 🆕 What's New in v3.5.0
+## 🆕 What's New in v3.5.1
 
-**Keep the mini player fully visible.** The mini player turns see-through when the mouse isn't on it. If you don't want that, turn off **Settings → Window and startup → Fade the mini player**.
+**Fixes lyrics that show up spelled backwards.** They came that way from the Spicy Lyrics server, which is meant for that extension only. Statusify no longer uses it: lyrics now come from Spotify, and from [LRCLIB](https://lrclib.net) when Spotify has none. Backwards lyrics that were already saved are cleared.
 
-**A tip in the Spotify setup guide.** If Spotify is linked to your Discord, Discord's own Spotify status can cover your lyrics. The guide now says how to turn that off.
+**After updating, press Settings → Spotify lyrics → Set up… once.** It puts the new version of the lyrics bridge into Spotify, and Spotify restarts. Until you do, lyrics come from LRCLIB for most songs.
+
+**What you'll notice.** A few songs may have no synced lyrics any more, and words no longer light up one by one on songs you haven't played before. Statusify also stops sending your Spotify token anywhere.
 
 Notes for earlier versions are on the [Releases page](https://github.com/KurepaBoss/Statusify/releases).
 
@@ -51,7 +53,7 @@ Notes for earlier versions are on the [Releases page](https://github.com/KurepaB
 - 🎵 **Spotify or YouTube Music.** YouTube Music works through the free Pear Desktop or YouTube Music Desktop App; see [YouTube Music](#youtube-music).
 - 🖼️ **Your own picture** instead of the album cover, from a link (**Settings → Discord → Your own picture**).
 - 🎸 **Instrumental breaks** show text of your own choosing instead of a blank line, and an optional *Paused* status stays up while you pause.
-- 📚 **Three lyric sources**, tried in order: the Spicy Lyrics API, then Spotify's own lyrics, then [LRCLIB](https://lrclib.net). LRCLIB starts two and a half seconds into a song that still has no lyrics, so a slow source never leaves you without. Lyrics you've heard before load instantly from a local cache, and lyrics you pick by hand are pinned to the song.
+- 📚 **Two lyric sources**, tried in order: Spotify's own lyrics, then [LRCLIB](https://lrclib.net). LRCLIB starts two and a half seconds into a song that still has no lyrics, so a slow source never leaves you without. Lyrics you've heard before load instantly from a local cache, and lyrics you pick by hand are pinned to the song.
 - ⏱️ **Timing offsets.** A global delay and a per-song offset (up to 5 seconds either way) for songs whose lyrics run early or late: **+** shows them later, **−** earlier.
 - 🚫 **Blacklist.** Songs whose artist or title contains one of your terms never reach Discord.
 - 🤐 **Hide swear words.** An optional switch that stars out English swear words in everything your status shows.
@@ -59,7 +61,7 @@ Notes for earlier versions are on the [Releases page](https://github.com/KurepaB
 - 🎭 **App profiles.** Save several Discord Application IDs and switch between them without a restart.
 
 **The app**
-- 🌊 **The Lyrics page.** A lyric sheet that glides, blurs lines by their distance from the current one and highlights words as they're sung when the source has word timing; breathing dots in instrumental breaks; the cover's colours moving behind it all.
+- 🌊 **The Lyrics page.** A lyric sheet that glides, blurs lines by their distance from the current one; breathing dots in instrumental breaks; the cover's colours moving behind it all.
 - ⏯️ **Playback controls.** Previous, play/pause, next, shuffle, repeat, like, volume, a seek bar, the Up next queue (click a song to play it), and click-a-lyric-line to jump there.
 - 🔎 **Wrong lyrics? Search…** finds another version on LRCLIB and pins it to the song; *Use Spotify's lyrics again* undoes it.
 - 🌍 **Romanised or translated lines** under each lyric. Hangul, Cyrillic and Greek are romanised offline; other scripts and all translations use Google Translate (see [Privacy](#-privacy)).
@@ -219,6 +221,9 @@ Discord shows your status under the name of an application, and Statusify doesn'
 **It's stuck on connecting to Spotify. What do I do?**
 Check that your Spotify is from [spotify.com](https://www.spotify.com/download/) and not from the Microsoft Store, because that one doesn't work. Then close Spotify fully, open it again and press **Settings → Spotify lyrics → Set up…**.
 
+**The lyrics are spelled backwards. How do I fix it?**
+Update to version 3.5.1 or newer (**Settings → Updates → Check now**), then press **Settings → Spotify lyrics → Set up…** once.
+
 **The lyrics stopped after Spotify updated. How do I fix it?**
 Press **Settings → Spotify lyrics → Set up…** again. Spotify updates remove the part that sends the lyrics, and this puts it back.
 
@@ -247,7 +252,7 @@ Spotify + Spicetify ──[ lyrics-bridge.js ]──► ws://127.0.0.1:8765 ─�
                                                (this PC only)          presence update   discord-ipc-N
 ```
 
-- The bridge gets the song, its position, the queue and the lyrics from Spotify (its own lyrics, or the Spicy Lyrics API). It also carries your playback commands back: play, pause, seek, volume, like and so on.
+- The bridge gets the song, its position, the queue and the lyrics from Spotify. It also carries your playback commands back: play, pause, seek, volume, like and so on.
 - Statusify's side of the WebSocket listens on `127.0.0.1` only, so nothing outside your PC can reach it. The bridge expects port **8765**.
 - Lyrics are chosen in this order: the one you pinned, one fetched ahead for an upcoming song, the local cache, what the bridge just fetched, then LRCLIB.
 - Plays and cached lyrics go into a SQLite file, `history.db`, in Statusify's data folder.
@@ -264,7 +269,7 @@ Statusify keeps its files in `%APPDATA%\Statusify`. If Statusify finds its data 
 | `.env` | Your Discord Application ID. |
 | `history.db` | Listening history, the lyrics cache and lyrics you picked by hand (SQLite). |
 | `translations.db` | Cached romanisations and translations of lyric lines. |
-| `np_timing.db` | Cached word timing for lyrics. |
+| `np_timing.db` | Word timing saved by versions before 3.5.1. |
 | `statusify-rs.log` | The diagnostic log, also readable under **Settings → Diagnostics → Log**. |
 | `.artcache\` | Cover art, so a song's cover isn't downloaded twice. |
 | `exports\` | Lyrics you export as `.lrc` or `.txt`. |
@@ -293,7 +298,7 @@ The Microsoft WebView2 engine keeps its own browser cache separately, under `%LO
 
 **"Port 8765 is in use".** Another program has the bridge's port, most likely the old Python Statusify or a second copy of this one. Quit it from its tray icon. Statusify never takes the port by force.
 
-**No lyrics on one song.** The Spicy Lyrics API and Spotify have none, and LRCLIB found no match either. Try **⋯ → Wrong lyrics? Search…** on the Lyrics page. Even then your status still shows the title, artist and cover.
+**No lyrics on one song.** Spotify has none, and LRCLIB found no match either. Try **⋯ → Wrong lyrics? Search…** on the Lyrics page. Even then your status still shows the title, artist and cover.
 
 **Lyrics are early or late.** Use the **Delay** stepper on the Lyrics page: lyrics too early, press **+** (they come later); too late, press **−** (they come earlier). It shifts the song that's playing by 0.1 s a click; hold Shift to change the delay for every song, and double-click the value to reset it. **Settings → Lyrics → Offset for this track** does the same in 250 ms steps.
 
@@ -343,7 +348,6 @@ Everything Statusify records stays on your PC: your history, your lyrics cache, 
 
 | What | Where | What is sent |
 | --- | --- | --- |
-| Spicy Lyrics API | `api.spicylyrics.org` | The song's Spotify ID and **your Spotify web-player access token**, which is how that service authenticates its requests |
 | Spotify's own lyrics | `spclient.wg.spotify.com`, through Spotify's own client | What Spotify's own lyrics view sends |
 
 **Setting up Spicetify**, only if it isn't installed yet: the setup script reads `api.github.com/repos/spicetify/cli/releases/latest` and downloads the Spicetify release it names from GitHub. That is always the latest release: Statusify pins no version and checks no checksum for it (Spicetify's own installer works the same way). The script also adds Spicetify's folder, `%LOCALAPPDATA%\spicetify`, to your user `PATH`. The installer may fetch the Microsoft Edge WebView2 Runtime from Microsoft on a PC that lacks it.
@@ -402,7 +406,6 @@ The Rust tests run against fakes, a local stand-in for LRCLIB and a fake Discord
 ## 🙏 Credits
 
 - [Spicetify](https://spicetify.app) puts the bridge inside Spotify.
-- [Spicy Lyrics](https://github.com/Spikerko/spicy-lyrics) and its API provide the first lyric source, including word-by-word timing.
 - [LRCLIB](https://lrclib.net) is a free, open lyrics database and the fallback source.
 - [Tauri](https://tauri.app), [Tokio](https://tokio.rs), [rusqlite](https://github.com/rusqlite/rusqlite) and [reqwest](https://github.com/seanmonstar/reqwest) do most of the work underneath.
 - Statusify doesn't host lyrics. They belong to their rights holders, and Statusify only fetches and caches them for you.

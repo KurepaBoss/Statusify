@@ -57,15 +57,32 @@ async fn lrclib_starts_early_without_waiting_for_bridge() {
 }
 
 #[tokio::test]
-async fn spicy_in_time_means_no_lrclib() {
+async fn bridge_lyrics_in_time_mean_no_lrclib() {
     let (url, hits) = fake_lrclib(200, HIT).await;
     let e = engine(&url);
     track(&e, "u1");
-    e.handle(&json!({"type":"lyrics","track_uri":"u1","mode":"synced","source":"Spicy",
-                     "synced":[{"startMs":0,"words":"spicy"}]}));
+    e.handle(&json!({"type":"lyrics","track_uri":"u1","mode":"synced","source":"Spotify (Spicy fallback)",
+                     "synced":[{"startMs":0,"words":"bridge"}]}));
     settle(300).await;
     assert_eq!(hits.load(Ordering::SeqCst), 0);
-    assert_eq!(e.snapshot().lyrics.source, "Spicy");
+    assert_eq!(e.snapshot().lyrics.source, "Spotify", "an old bridge's name for it");
+}
+
+/// Spotify may still run a bridge from before 3.5.1, which asks Spicy Lyrics.
+#[tokio::test]
+async fn lyrics_from_the_withdrawn_source_are_refused_and_lrclib_steps_in() {
+    let (url, hits) = fake_lrclib(200, HIT).await;
+    let e = engine(&url);
+    track(&e, "u1");
+    e.handle(&json!({"type":"lyrics_prefetch","track_uri":"u2","mode":"synced","source":"Spicy",
+                     "synced":[{"startMs":0,"words":"sdrawkcab"}]}));
+    e.handle(&json!({"type":"lyrics","track_uri":"u1","mode":"synced","source":"Spicy",
+                     "synced":[{"startMs":0,"words":"sdrawkcab"}]}));
+    settle(300).await;
+    assert_eq!(hits.load(Ordering::SeqCst), 1);
+    assert_eq!(e.snapshot().lyrics.source, "LRCLIB");
+    track(&e, "u2");
+    assert!(e.snapshot().lyrics.is_none(), "not from the prefetch either");
 }
 
 #[tokio::test]
@@ -120,11 +137,11 @@ async fn prefetched_lyrics_are_used_on_track_start() {
     let (url, hits) = fake_lrclib(200, HIT).await;
     let e = engine(&url);
     track(&e, "u1");
-    e.handle(&json!({"type":"lyrics_prefetch","track_uri":"u2","mode":"synced","source":"Spicy",
+    e.handle(&json!({"type":"lyrics_prefetch","track_uri":"u2","mode":"synced","source":"Spotify",
                      "synced":[{"startMs":0,"words":"pre"}]}));
     track(&e, "u2");
     settle(200).await;
-    assert_eq!(e.snapshot().lyrics.source, "Spicy · preloaded");
+    assert_eq!(e.snapshot().lyrics.source, "Spotify · preloaded");
     // u1 had no lyrics for 50 ms → one early lookup for u1 only, at most
     assert!(hits.load(Ordering::SeqCst) <= 1);
 }

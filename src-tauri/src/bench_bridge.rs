@@ -233,7 +233,7 @@ impl SimTrack {
     }
     fn lyrics(&self, ty: &str) -> Value {
         match &self.sheet {
-            Some(s) => json!({"type": ty, "track_uri": self.uri, "source": "Spicy", "mode": "synced", "synced": s.synced_json(), "plain": []}),
+            Some(s) => json!({"type": ty, "track_uri": self.uri, "source": "Spotify", "mode": "synced", "synced": s.synced_json(), "plain": []}),
             None => json!({"type": ty, "track_uri": self.uri, "source": "none", "mode": "none", "synced": [], "plain": []}),
         }
     }
@@ -242,7 +242,7 @@ impl SimTrack {
 /// How lyrics reach the engine for a new track.
 #[derive(Clone, Copy, Debug)]
 pub enum LyricsPlan {
-    /// The bridge's own fetch answers after this long (Spicy is ~0.3-1.5 s).
+    /// The bridge's own fetch answers after this long (~0.3-1.5 s).
     After(u64),
     /// Prefetched for the queue earlier, bridge fetch answers after this long.
     PrefetchedThen(u64),
@@ -1287,7 +1287,7 @@ fn bench_f_unit_costs() {
         mode: "synced".into(),
         synced: sheet.lines.iter().map(|(s, w)| crate::lyrics::Line { start_ms: *s, words: w.clone() }).collect(),
         plain: vec![],
-        source: "Spicy".into(),
+        source: "Spotify".into(),
     };
     let mut e = Engine::new(None, |_| {});
     Arc::get_mut(&mut e).unwrap().lrclib_enabled = AtomicBool::new(false);

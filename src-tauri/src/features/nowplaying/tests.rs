@@ -107,7 +107,7 @@ async fn syllable_timing_follows_the_sheet_on_screen() {
     let st = State::new(&d);
     let e = engine();
     track(&st, &e, "u1", "");
-    let msg = json!({"type":"lyrics","track_uri":"u1","mode":"synced","source":"Spicy",
+    let msg = json!({"type":"lyrics","track_uri":"u1","mode":"synced","source":"Spotify",
         "synced":[{"startMs":1000,"words":"hello world","endMs":3000,"syl":[[1000,2000,"hello"],[2000,3000,"world"]]},
                   {"startMs":6000,"words":"bye"}]});
     send(&st, &e, msg);
@@ -134,7 +134,7 @@ async fn pin_then_unpin_restores_the_previous_lyrics() {
     let st = State::new(&d);
     let e = engine();
     track(&st, &e, "u1", "");
-    send(&st, &e, json!({"type":"lyrics","track_uri":"u1","mode":"synced","source":"Spicy","synced":[{"startMs":0,"words":"spicy"}]}));
+    send(&st, &e, json!({"type":"lyrics","track_uri":"u1","mode":"synced","source":"Spotify","synced":[{"startMs":0,"words":"bridge"}]}));
     // search results live in the backend; the page picks by index
     *st.results.lock().unwrap() = vec![json!({"raw": fake_result("Song", 100.0)})];
     let r = st.pin_result(&e, 0).unwrap();
@@ -150,7 +150,7 @@ async fn pin_then_unpin_restores_the_previous_lyrics() {
     let u = st.unpin(&e);
     assert_eq!(u, json!({"had": true, "restored": true}));
     assert!(!e.is_pinned());
-    assert_eq!(e.snapshot().lyrics.synced[0].words, "spicy");
+    assert_eq!(e.snapshot().lyrics.synced[0].words, "bridge");
     // unpin with nothing pinned changes nothing
     assert_eq!(st.unpin(&e), json!({"had": false, "restored": false}));
     // a bad index is an error, an unusable result is reported
@@ -254,7 +254,7 @@ async fn cached_lyrics_get_their_word_timing_back_from_the_sidecar_and_history()
     st.on_lyrics(&e);
     assert!(e.snapshot().extras["np_timing"]["lines"].is_null());
     // 2. the bridge's message arrives later: timing appears without a LyricsChanged
-    send(&st, &e, json!({"type":"lyrics","track_uri":"u1","mode":"synced","synced": raw, "source":"Spicy"}));
+    send(&st, &e, json!({"type":"lyrics","track_uri":"u1","mode":"synced","synced": raw, "source":"Spotify"}));
     let lines = e.snapshot().extras["np_timing"]["lines"].clone();
     assert_eq!(lines[0]["endMs"], 2500);
     assert!(lines[0]["syl"].is_array());

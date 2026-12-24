@@ -127,7 +127,7 @@ impl State {
                 {
                     let mut raw = self.raw.lock().unwrap();
                     raw.retain(|(u, _)| *u != uri);
-                    if np_extras::lyrics_from_raw(m, "Spicy").is_some() {
+                    if np_extras::lyrics_from_raw(m, "Spotify").is_some() {
                         raw.push((uri.clone(), m.clone()));
                     }
                     while raw.len() > RAW_CAP {
@@ -224,7 +224,7 @@ impl State {
         }
         let prev = self.stash.lock().unwrap().remove(&uri).or_else(|| {
             let raw = self.raw.lock().unwrap();
-            raw.iter().rev().find(|(u, _)| *u == uri).and_then(|(_, m)| np_extras::lyrics_from_raw(m, "Spicy"))
+            raw.iter().rev().find(|(u, _)| *u == uri).and_then(|(_, m)| np_extras::lyrics_from_raw(m, "Spotify"))
         });
         let restored = match prev {
             Some(l) if had => {

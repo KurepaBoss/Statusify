@@ -21,6 +21,29 @@ pub struct Lyrics {
     pub source: String,
 }
 
+/// Lyrics from the Spicy Lyrics server, which Statusify no longer uses: it is
+/// for that extension only, and other apps can get every line spelled
+/// backwards. A bridge that Spotify still runs from before 3.5.1 goes on asking
+/// it, so its answers are refused here. ("Spotify (Spicy fallback)", that
+/// bridge's name for Spotify's own lyrics, is fine.)
+pub fn is_withdrawn(source: &str) -> bool {
+    source.starts_with("Spicy")
+}
+
+/// Are these lines spelled backwards? Told by the capitals: a line normally
+/// starts with one, a reversed line ends with one. Says no when unsure
+/// (scripts without capitals, or lyrics all in lower or upper case).
+pub fn looks_reversed(lines: &[Line]) -> bool {
+    let (mut forward, mut backward) = (0, 0);
+    for l in lines {
+        let mut letters = l.words.chars().filter(|c| c.is_alphabetic());
+        let (Some(first), Some(last)) = (letters.next(), letters.next_back()) else { continue };
+        forward += (first.is_uppercase() && last.is_lowercase()) as usize;
+        backward += (first.is_lowercase() && last.is_uppercase()) as usize;
+    }
+    backward >= 3 && backward > 2 * forward
+}
+
 impl Default for Lyrics {
     fn default() -> Self {
         Self::none()

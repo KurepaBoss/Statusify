@@ -17,7 +17,7 @@ pub mod core_state;
 use crate::config::Config;
 use crate::db::{now_iso, Store};
 use crate::lrclib;
-use crate::lyrics::{offset_key, resolve_offset_ms, Line, Lyrics};
+use crate::lyrics::{is_withdrawn, offset_key, resolve_offset_ms, Line, Lyrics};
 use crate::state::{now_ms, Snapshot, Track};
 use serde_json::Value;
 use std::collections::{HashSet, VecDeque};
@@ -139,6 +139,10 @@ fn lyrics_from(v: &Value, default_src: &str) -> Lyrics {
     let synced: Vec<Line> = serde_json::from_value(v.get("synced").cloned().unwrap_or_default()).unwrap_or_default();
     let plain: Vec<String> = serde_json::from_value(v.get("plain").cloned().unwrap_or_default()).unwrap_or_default();
     let src = v.get("source").and_then(|x| x.as_str()).unwrap_or(default_src);
+    if is_withdrawn(src) {
+        return Lyrics { source: "none".into(), ..Lyrics::none() }; // an old bridge: LRCLIB gets a try
+    }
+    let src = if src.starts_with("Spotify (") { "Spotify" } else { src };
     Lyrics { mode: mode.into(), synced, plain, source: src.into() }
 }
 
@@ -553,7 +557,7 @@ impl Engine {
     fn on_lyrics(self: &Arc<Self>, m: &Value) {
         let synced = m.get("synced").and_then(|v| v.as_array()).is_some_and(|a| !a.is_empty());
         let mode = m.get("mode").or(m.get("lyrics_mode")).and_then(|x| x.as_str()).unwrap_or("none");
-        let l = lyrics_from(m, if mode == "synced" && synced { "Spicy" } else { "fallback" });
+        let l = lyrics_from(m, if mode == "synced" && synced { "Spotify" } else { "fallback" });
         let uri = s(m, "track_uri");
         let mut fetch = None;
         {
@@ -593,7 +597,7 @@ impl Engine {
     }
 
     fn on_prefetch(&self, m: &Value) {
-        let l = lyrics_from(m, "Spicy");
+        let l = lyrics_from(m, "Spotify");
         let uri = s(m, "track_uri");
         if uri.is_empty() || l.is_none() {
             return;
