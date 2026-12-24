@@ -59,7 +59,8 @@ trap {
 }
 
 function Spice {
-    # Run spicetify, echo its output, and return it for inspection.
+    # Run spicetify, echo its output, and return it for inspection. Its exit code
+    # goes in $SpiceCode: it often refuses with only a warning, never "error".
     # Spicetify writes progress to stderr; under Windows PowerShell 5.1 with
     # ErrorActionPreference=Stop that turns into a terminating error, so relax
     # it here and flatten the ErrorRecords back into plain text.
@@ -71,6 +72,7 @@ function Spice {
     } | Where-Object {
         $_ -and $_ -ne "System.Management.Automation.RemoteException" -and $_ -notmatch '^\s*[-\\|/] '
     }
+    $script:SpiceCode = $LASTEXITCODE
     $out = $lines | Out-String
     if ($out.Trim()) { Write-Host ($out.TrimEnd() -replace '(?m)^\s*', '      ') }
     return $out
@@ -178,14 +180,23 @@ if (($out -match "(?i)\b(error|warn\w*)\b" -and $out -match "(?i)backup|version 
     $out -match "(?i)data is outdated") {
     Warn "Spotify needs a fresh backup first (normal after a new install or a Spotify update)"
     $out = Spice restore backup apply
-    if ($out -match "(?i)error") { $out = Spice backup apply }
+    # Right after a Spotify update, `restore` refuses because the backup is of the
+    # old version, and nothing after it runs. Spotify's files are new then, so
+    # they can be backed up as they are.
+    if ($SpiceCode -ne 0 -or $out -match "(?i)error") { $out = Spice backup apply }
 }
-if ($out -match "(?i)\berror\b") {
+if ($SpiceCode -ne 0 -and $out -match "(?i)re-?install Spotify|cannot be backed up") {
+    Finish 1 "Spotify's files can't be repaired as they are. Install Spotify again from https://www.spotify.com/download/windows/, open it once, then run this setup again."
+}
+if ($SpiceCode -ne 0 -or $out -match "(?i)\berror\b") {
     Finish 1 "Spicetify reported an error (see above). Try running this setup again with Spotify closed."
 }
 
-$injected = Join-Path $env:APPDATA "Spotify\Apps\xpui\extensions\$BridgeName"
-if ((Test-Path $injected) -and
+# The file alone proves nothing: a Spotify update leaves the old folder behind,
+# bridge included, and no longer uses it. An xpui.spa next to it means just that.
+$apps     = Join-Path $env:APPDATA "Spotify\Apps"
+$injected = Join-Path $apps "xpui\extensions\$BridgeName"
+if ((Test-Path $injected) -and -not (Test-Path (Join-Path $apps "xpui.spa")) -and
     (Get-FileHash $injected).Hash -eq (Get-FileHash $Bridge).Hash) {
     Finish 0 "All done. Spotify now has the Statusify bridge - play a song and Statusify picks it up."
 }

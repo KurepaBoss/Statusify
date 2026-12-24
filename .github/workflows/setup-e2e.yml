@@ -24,14 +24,14 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Run setup as two new users (v3.0.0's script and this one)
+      - name: Run setup as two new users (v3.5.4's script and this one)
         run: |
           $d = 'C:\e2e'; New-Item -ItemType Directory -Force $d | Out-Null
           icacls $d /grant 'Users:(OI)(CI)F' | Out-Null
           Invoke-WebRequest https://download.scdn.co/SpotifyFullSetupX64.exe -OutFile $d\spotify.exe
           Copy-Item tests/windows/setup-e2e.ps1, src-tauri/resources/lyrics-bridge.js $d
           Copy-Item src-tauri/resources/setup-spicetify.ps1 $d\new.ps1
-          cmd /c "git show v3.0.0:src-tauri/resources/setup-spicetify.ps1 > $d\old.ps1"
+          cmd /c "git show v3.5.4:src-tauri/resources/setup-spicetify.ps1 > $d\old.ps1"
           foreach ($v in 'old', 'new') {
             $pw = 'Aa1!' + [guid]::NewGuid().ToString('N').Substring(0, 16)
             New-LocalUser "e2e$v" -Password (ConvertTo-SecureString $pw -AsPlainText -Force) | Out-Null
@@ -46,4 +46,6 @@ jobs:
           foreach ($v in 'old', 'new') { "task e2e$v result: " + (Get-ScheduledTaskInfo "e2e$v").LastTaskResult }
           Get-ChildItem $d\out-* | ForEach-Object { "`n===== $($_.Name)"; Get-Content $_ | Where-Object { $_ -notmatch '\[\d+/\d+\]' } }
           $n = Get-Content $d\out-new.json -Raw | ConvertFrom-Json
-          if ($n.fresh -ne 0 -or $n.again -ne 0 -or $n.spicetify_updated -ne 0 -or -not $n.bridge_in_spotify -or -not $n.bridge_loaded_by_page) { throw "Setup did not work for a new user" }
+          foreach ($c in 'fresh', 'again', 'spicetify_updated', 'spotify_updated') {
+            if ($n.$c -ne 0 -or -not $n."${c}_works") { throw "Setup did not work: $c" }
+          }

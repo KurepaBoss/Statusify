@@ -14,6 +14,12 @@ function Run([string]$name) {
     }
     Get-Process Spotify -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$env:APPDATA*" } | Stop-Process -Force -ErrorAction SilentlyContinue
     $script:r[$name] = $code
+    # Spotify runs the bridge only if its page asks for it, and it ignores the
+    # unpacked folder while an xpui.spa sits next to it.
+    $apps = Join-Path $env:APPDATA "Spotify\Apps"
+    $script:r["${name}_works"] = (Test-Path "$apps\xpui\extensions\lyrics-bridge.js") -and
+        -not (Test-Path "$apps\xpui.spa") -and
+        [bool](Select-String "$apps\xpui\index.html" -Pattern "extensions/lyrics-bridge.js" -Quiet -ErrorAction SilentlyContinue)
 }
 try {
     $sp = Join-Path $env:APPDATA "Spotify"
@@ -24,14 +30,19 @@ try {
     # Stands in for "open Spotify once and log in".
     if (-not (Test-Path "$sp\prefs")) { "app.last-launched-version=`"$($r.spotify)`"" | Set-Content "$sp\prefs" -Encoding ascii }
     $cfg = Join-Path $env:APPDATA "spicetify\config-xpui.ini"
+    $stock = "$Out.stock"
+    New-Item -ItemType Directory -Force $stock | Out-Null
+    Copy-Item "$sp\Apps\*.spa" $stock
     Run "fresh"
     Run "again"
     if (Test-Path $cfg) {
         (Get-Content $cfg) -replace '^with(\s*)=.*', 'with$1= 2.46.5' | Set-Content $cfg
         Run "spicetify_updated"
+        # A Spotify update: new .spa files beside the old unpacked folder, and a
+        # backup that belongs to another version (#19).
+        Copy-Item "$stock\*.spa" "$sp\Apps" -Force
+        (Get-Content $cfg) -replace '^version(\s*)=.*', 'version$1= 1.2.0.1' | Set-Content $cfg
+        Run "spotify_updated"
     }
-    $x = Join-Path $sp "Apps\xpui"
-    $r.bridge_in_spotify = Test-Path "$x\extensions\lyrics-bridge.js"
-    $r.bridge_loaded_by_page = [bool](Select-String "$x\index.html" -Pattern "extensions/lyrics-bridge.js" -Quiet -ErrorAction SilentlyContinue)
 } catch { $r.exception = "$_" }
 $r | ConvertTo-Json | Set-Content "$Out.json"
