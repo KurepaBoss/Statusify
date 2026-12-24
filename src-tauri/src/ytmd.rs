@@ -25,6 +25,7 @@ const ANSWER: Duration = Duration::from_secs(40);
 /// Our own clock is brought in line this often while nothing is odd.
 const RESYNC: Duration = Duration::from_secs(1);
 const OFF_BY_MS: f64 = 150.0;
+const SEEK_WAIT: Duration = Duration::from_millis(1800);
 const SILENT: Duration = Duration::from_secs(60);
 
 pub struct State {
@@ -34,11 +35,14 @@ pub struct State {
     synced: Option<Instant>,
     /// The position in the last update, as sent.
     raw: f64,
+    /// We just asked for this position (ms): what comes from elsewhere is not
+    /// believed until it gets there, or until then.
+    seeking: Option<(f64, Instant)>,
 }
 
 impl State {
     pub fn new(now: Instant) -> Self {
-        State { t: Translator { precise: true, ..Translator::new(now) }, options: Value::Null, playing: None, synced: None, raw: f64::NAN }
+        State { t: Translator { precise: true, ..Translator::new(now) }, options: Value::Null, playing: None, synced: None, raw: f64::NAN, seeking: None }
     }
 
     /// One "state-update".
@@ -75,10 +79,18 @@ impl State {
             if new {
                 self.playing = None;
                 self.synced = None;
+                self.seeking = None;
             }
         }
         let pos = p["videoProgress"].as_f64().unwrap_or(0.0);
-        let old = pos == std::mem::replace(&mut self.raw, pos);
+        let mut old = pos == std::mem::replace(&mut self.raw, pos);
+        if let Some((to, until)) = self.seeking {
+            if now < until && (pos * 1000.0 - to).abs() > 1500.0 {
+                old = true;
+            } else if !old {
+                self.seeking = None;
+            }
+        }
         let Some(playing) = playing else { return out };
         if self.t.song.is_none() {
             return out;
@@ -104,6 +116,16 @@ impl State {
             out.extend(self.t.on_message(&json!({"type": "POSITION_CHANGED", "position": pos}), now));
         }
         out
+    }
+
+    /// The app takes a moment to seek. Be there at once, so that the next press
+    /// of a seek key goes on from the new place.
+    fn seek(&mut self, secs: f64, now: Instant) -> Vec<Value> {
+        if !self.t.announced {
+            return vec![];
+        }
+        self.seeking = Some((secs * 1000.0, now + SEEK_WAIT));
+        self.t.on_message(&json!({"type": "POSITION_CHANGED", "position": secs}), now)
     }
 
     /// Our command as one of the app's.
@@ -324,10 +346,10 @@ async fn session(api: &Arc<Api>, token: &str, engine: &Arc<Engine>, outbox: &Out
                 if cmd["type"] == "request_state" {
                     st.t.state(Instant::now())
                 } else {
-                    if let Some(c) = st.command(&cmd, engine) {
-                        queue.push(c);
-                    }
-                    vec![]
+                    let Some(c) = st.command(&cmd, engine) else { continue };
+                    let to = c["data"].as_f64().filter(|_| c["command"] == "seekTo");
+                    queue.push(c);
+                    to.map_or(vec![], |s| st.seek(s, Instant::now()))
                 }
             }
             _ = tick.tick() => {
