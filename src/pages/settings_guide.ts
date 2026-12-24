@@ -100,7 +100,11 @@ export function guideSteps(player: Player, s: GuideState): Step[] {
         : "A window opens and does the rest, including installing the free tool Spicetify. Spotify restarts once.",
       done: s.spotify,
     },
-    { title: "Play a song", text: "Your status appears on Discord by itself.", done: s.spotify && s.uri !== "" && !isYtMusic(s.uri) },
+    {
+      title: "Play a song",
+      text: "Your status appears on Discord by itself. Is Spotify linked to your Discord? Turn off \"Display Spotify as your status\" in Discord's settings, under Connections, or it can cover your lyrics.",
+      done: s.spotify && s.uri !== "" && !isYtMusic(s.uri),
+    },
   );
   return settle(steps);
 }

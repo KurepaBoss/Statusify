@@ -27,6 +27,8 @@
 
 Spotify itself supplies the song and its exact playback position: a small extension (the *bridge*) runs inside Spotify through [Spicetify](https://spicetify.app) and talks to Statusify over a local WebSocket. Statusify maps the position to the right lyric line and hands it to the Discord desktop app over Discord's local Rich Presence pipe. Nothing goes through a Statusify server, because there isn't one, and you don't need an API key.
 
+Got a question? The ones people ask most are answered under [Common questions](#-common-questions).
+
 Version 3 is a rewrite in Rust and [Tauri](https://tauri.app). It replaces the Python app that versions 1 and 2 were built on.
 
 ---
@@ -146,6 +148,8 @@ To check a download: `sha256sum -c SHA256SUMS.txt --ignore-missing` in the folde
 
 **3. Play something.** Start a song in Spotify. The *Spotify* and *Discord* dots at the bottom of the Lyrics page light up, and your status shows the song and its lyrics.
 
+**Is Spotify linked to your Discord?** Turn off **Display Spotify as your status** in Discord's settings, under **Connections** (some versions say *Connected Apps*). Otherwise Discord's own Spotify status can cover your lyrics.
+
 ### YouTube Music
 
 YouTube Music has no official desktop app, so Statusify works with two free, open-source and unofficial ones: **[Pear Desktop](https://github.com/pear-devs/pear-desktop)** (the easier one to set up) and **[YouTube Music Desktop App](https://github.com/ytmdesktop/ytmdesktop)** (`ytmdesktop`). You need one of them installed; YouTube Music in a browser doesn't work.
@@ -184,6 +188,52 @@ spicetify backup apply
 ### Updating
 
 **Settings → Updates → Check now** says whether a newer version exists and shows what's new in it. Statusify also checks in the background, every few hours at most; when it finds a newer version it opens the same dialog by itself, once for each version (*Later* closes it, and that version then shows only in Settings). To update, download the newer `Statusify-Setup.exe` from the [Releases page](https://github.com/KurepaBoss/Statusify/releases) and run it; a copy installed with `Statusify-Setup.exe` can also fetch the installer itself, check it against the published SHA-256 and run it. Your data lives outside the install folder, so it stays. On Linux an AppImage updates itself the same way (download, check, replace, restart); a `.deb`, `.rpm` or AUR package is updated by your package manager, and the dialog opens the release page.
+
+---
+
+## ❓ Common questions
+
+**It works in the app, but my Discord doesn't show the lyrics. Why?**
+Most likely Discord is showing its own Spotify status on top. In Discord's settings, open **Connections** (some versions say *Connected Apps*), find Spotify and turn off **Display Spotify as your status**. Still nothing? See [Troubleshooting](#-troubleshooting).
+
+**Is it safe?**
+All the code is here for anyone to read, and GitHub builds the installer from that same code. Windows may warn you the first time, because the installer isn't signed. You can also check the file on [VirusTotal](https://www.virustotal.com) before you open it. [Privacy](#-privacy) lists everything Statusify sends and where.
+
+**Can I get banned for using it?**
+For Discord, Statusify uses the same Rich Presence feature that games use to show what you're playing. It never asks for your Discord password or token. For Spotify, it uses [Spicetify](https://spicetify.app), an unofficial mod that Spotify doesn't support, so nobody can promise anything there. If that worries you, use YouTube Music, which doesn't need Spicetify.
+
+**Does it work on my phone or on a Mac?**
+No, only on Windows and Linux PCs. While it runs on your PC, friends can still see your status from their phones.
+
+**Does it work with Apple Music or SoundCloud?**
+Not right now. It works with Spotify and YouTube Music.
+
+**Does YouTube Music work in the browser?**
+No. You need one of two free apps, Pear Desktop or YouTube Music Desktop App. [Here's how to set it up](#youtube-music).
+
+**Why do I have to make my own Discord application?**
+Discord shows your status under the name of an application, and Statusify doesn't come with a shared one. Making one is free and takes about a minute. [Here are the steps](#first-run).
+
+**It's stuck on connecting to Spotify. What do I do?**
+Check that your Spotify is from [spotify.com](https://www.spotify.com/download/) and not from the Microsoft Store, because that one doesn't work. Then close Spotify fully, open it again and press **Settings → Spotify lyrics → Set up…**.
+
+**The lyrics stopped after Spotify updated. How do I fix it?**
+Press **Settings → Spotify lyrics → Set up…** again. Spotify updates remove the part that sends the lyrics, and this puts it back.
+
+**The lyrics are too early or too late. Can I change that?**
+Yes, with **Delay** at the bottom of the Lyrics page. Press **−** if they come too late and **+** if they come too early. Hold Shift while you click to change it for every song.
+
+**Why does it skip lines, or show two at once?**
+Discord only allows 5 status updates every 20 seconds. In fast songs, Statusify groups lines together to stay under that, and sometimes it has to skip one.
+
+**Can I hide swear words?**
+Yes. Turn on **Settings → Discord → Hide swear words**. It works for English words.
+
+**Does it update itself?**
+It tells you when there's a new version, and you press the button to install it. On Linux that works with the AppImage; the other packages are updated the way you installed them.
+
+**How do I uninstall it?**
+On Windows, remove it in Windows Settings like any other app. Your settings and history stay in `%APPDATA%\Statusify`, so delete that folder too if you don't want them. To put Spotify back to normal, open PowerShell and run `spicetify restore`. Skip that if you use Spicetify for other things, because it turns those off too.
 
 ---
 
@@ -227,7 +277,10 @@ The Microsoft WebView2 engine keeps its own browser cache separately, under `%LO
 1. The Discord *desktop* app is running. Statusify talks to it over a local pipe, which Discord in a browser doesn't have.
 2. **Settings → Discord → Connection → Test** sends a test status. If it fails, press **Reconnect**.
 3. The line under the lyrics says no Discord Application ID has been added yet: add yours (see [First run](#first-run)).
-4. Discord's own privacy settings allow your activity to be shown. A status can't appear if Discord is told not to share it.
+4. Discord's own privacy settings allow your activity to be shown (**Activity Privacy** in Discord's settings). A status can't appear if Discord is told not to share it.
+5. Discord isn't showing its own Spotify status instead; see the next one.
+
+**Discord shows the song, but not the lyrics.** That's Discord's own Spotify status, which can cover Statusify's. You can tell by the small Spotify logo next to *Listening to Spotify*. In Discord's settings, open **Connections** (some versions say *Connected Apps*), find Spotify and turn off **Display Spotify as your status**. Spotify can stay linked.
 
 **The Spotify dot is dark, or there are no lyrics at all.** The bridge isn't connected. It's usually one of these:
 - Spotify was updated. See [After a Spotify update](#after-a-spotify-update). **Settings → Spotify lyrics** shows whether the connection is up.
