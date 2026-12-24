@@ -148,7 +148,7 @@ To check a download: `sha256sum -c SHA256SUMS.txt --ignore-missing` in the folde
 
 **1. Create your Discord application.** Statusify shows your music through an application of your own, and there's no shared one to borrow.
 1. Go to the [Discord Developer Portal](https://discord.com/developers/applications) and click **New Application**.
-2. Give it the name you want your status to carry, for example **Spotify**.
+2. Give it the name you want your status to carry, for example **Music**. Avoid "Spotify": it's a trademark, and Discord has rules against apps that pretend to be another one.
 3. Open **General Information**, copy the **Application ID** and paste it into Statusify's *Welcome* dialog (**Save and continue**). It connects at once; no restart is needed. If you press *Later*, you can add it any time under **Settings → Discord → Application ID** (press **Add…**); while none is saved, the pill beside the song title (top right) says *No App ID*.
 
 <div align="center">
