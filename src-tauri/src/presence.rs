@@ -96,6 +96,8 @@ pub struct Settings {
     /// Shown instead of every album cover: a link, or the name of a picture
     /// uploaded to the Discord application. "" = the cover.
     pub custom_image: String,
+    /// A lyric too long for one line of the card goes on where the album is.
+    pub wrap_lyrics: bool,
     pub instrumental_text: String,
     pub offset_ms: i64,
     /// What the two text lines of the status say (see `render_template`).
@@ -161,6 +163,7 @@ impl Default for Settings {
             link_track: true,
             listen_button: true,
             custom_image: String::new(),
+            wrap_lyrics: true,
             instrumental_text: DEFAULT_INSTRUMENTAL.into(),
             offset_ms: 0,
             details_template: DEFAULT_DETAILS_TEMPLATE.into(),
@@ -178,6 +181,7 @@ impl Settings {
             s.link_track = c.get_bool("preferences", "link_track", true);
             s.listen_button = c.get_bool("preferences", "listen_button", true);
             s.custom_image = c.get_or("preferences", "custom_image", "").trim().to_string();
+            s.wrap_lyrics = c.get_bool("preferences", "wrap_lyrics", true);
             let t = c.get_or("preferences", "instrumental_text", "");
             if !t.is_empty() {
                 s.instrumental_text = t;
@@ -200,6 +204,28 @@ pub fn track_url(uri: &str) -> Option<String> {
 
 fn cut(s: &str, n: usize) -> String {
     s.chars().take(n).collect()
+}
+
+/// Discord shows each text field of the card on one line and ends it in "…"
+/// at about this many characters.
+pub const CARD_LINE: usize = 34;
+
+/// A lyric in two halves, for the second and third line of the card; None
+/// when it fits on one. Several sung lines are parted between two of them, a
+/// single one at the space that leaves the halves most alike.
+pub fn wrap_lyric(lines: &[&str]) -> Option<(String, String)> {
+    let len = |s: &str| s.chars().count();
+    let whole = join_lines(lines);
+    if len(&whole) <= CARD_LINE {
+        return None;
+    }
+    let halves: Vec<(String, String)> = if lines.len() > 1 {
+        (1..lines.len()).map(|k| (join_lines(&lines[..k]), join_lines(&lines[k..]))).collect()
+    } else {
+        whole.match_indices(' ').map(|(i, _)| (whole[..i].trim().to_string(), whole[i..].trim().to_string())).collect()
+    };
+    // Discord rejects an activity with a text field shorter than 2 characters.
+    halves.into_iter().filter(|(a, b)| len(a) >= 2 && len(b) >= 2).min_by_key(|(a, b)| len(a).max(len(b)))
 }
 
 /// Everything one SET_ACTIVITY activity is built from.
@@ -264,6 +290,12 @@ pub fn activity(a: &ActivityInput, s: &Settings, now_ms: i64) -> Value {
         // Only decoration left (a note, a pair of quotes around nothing): the usual dash.
         if line.chars().any(char::is_alphanumeric) && line.chars().count() >= 2 { line } else { "— ".to_string() }
     });
+    if s.wrap_lyrics && s.state_template == DEFAULT_STATE_TEMPLATE {
+        if let Some((first, second)) = wrap_lyric(&f) {
+            act["state"] = json!(cut(&first, MAX_STATE));
+            act["assets"]["large_text"] = json!(cut(&second, MAX_STATE));
+        }
+    }
     // "Listening to ...": the Discord application's own name unless told.
     if a.uri.starts_with(crate::ytmusic::URI) {
         act["name"] = json!("YouTube Music");

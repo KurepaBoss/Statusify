@@ -30,7 +30,7 @@
     // is abandoned after 5-6 s (and at once when the track has moved on), and
     // the reconnect after a dropped socket backs off from 250 ms instead of
     // waiting a flat 3 s.
-    const BRIDGE_VERSION = "2.2.0";
+    const BRIDGE_VERSION = "2.3.0";
 
     let ws             = null;
     let reconnectTimer = null;
@@ -42,6 +42,56 @@
 
     // ── In-memory storage for synced lyrics ──────────────────────
     let currentLyrics = null;  // { mode: "synced", synced: [{startMs, words}, ...], plain: [...] }
+
+    // ── Song position ────────────────────────────────────────────
+    // Spicetify's getProgress() is the clock counted on from the player's last
+    // report. When the sound starts late or stalls (loading, a busy PC) no new
+    // report comes, and it stays that far ahead of what is heard for the rest
+    // of the song. Spotify's player also says where it really is, but only
+    // when asked, and not on every build: it is asked on every tick, and the
+    // difference is kept until the next report.
+    const FIX_MIN_MS = 120;     // less than this is only the time asking takes
+    const STEADY_MS = 250;      // an answer that moves unlike the clock is not used
+    const ASK_TIMEOUT_MS = 3000;
+    let positionFix = { key: "", ms: 0 };
+    let lastAnswer = null;      // { key, at, pos }
+    let askedAt = 0;            // 0: no question open
+
+    /** Changes with every report of the player: track, seek, pause, resume. */
+    function reportKey() {
+        const st = Spicetify.Player.origin?._state;
+        return `${Spicetify.Player.data?.item?.uri}|${st?.timestamp}|${st?.positionAsOfTimestamp}`;
+    }
+
+    function songPosition() {
+        const p = Spicetify.Player.getProgress();
+        return positionFix.ms && positionFix.key === reportKey() ? Math.max(0, Math.round(p + positionFix.ms)) : p;
+    }
+
+    async function checkPosition() {
+        const player = Spicetify.Platform?.PlayerAPI?._contextPlayer;
+        // Playing on another device: this PC's player has nothing to say.
+        if (typeof player?.getPositionState !== "function" || Spicetify.Platform?.PlaybackAPI?._isLocal === false) return;
+        const start = Date.now();
+        if (askedAt && start - askedAt < ASK_TIMEOUT_MS) return;
+        askedAt = start;
+        const key = reportKey();
+        try {
+            const pos = Number((await player.getPositionState({}))?.position);
+            if (askedAt !== start) return; // given up on; a newer question is open
+            const now = Date.now();
+            if (!Number.isFinite(pos) || key !== reportKey() || !Spicetify.Player.isPlaying()) return;
+            const at = (start + now) / 2;
+            const before = lastAnswer;
+            lastAnswer = { key, at, pos };
+            // Some builds repeat an old answer. Only one that has moved on
+            // with the clock since the answer before it is believed.
+            if (before?.key !== key || Math.abs((pos - before.pos) - (at - before.at)) > STEADY_MS) return;
+            const off = pos - (Spicetify.Player.getProgress() - (now - at));
+            positionFix = { key, ms: Math.abs(off) >= FIX_MIN_MS ? off : 0 };
+        } catch (e) { /* not on this build: getProgress() alone, as before */ }
+        finally { if (askedAt === start) askedAt = 0; }
+    }
 
     function connect() {
         if (ws?.readyState === WebSocket.OPEN) return;
@@ -62,7 +112,7 @@
                 console.log(`[LyricsBridge] startup attempt ${attempt} — uri:`, uri);
                 if (uri) {
                     lastTrackUri = uri;
-                    const posMs   = Spicetify.Player.getProgress();
+                    const posMs   = songPosition();
                     const durMs   = parseInt(item.metadata?.["duration"] || item.duration_ms || 0);
                     const playing = Spicetify.Player.isPlaying();
                     // Always send track info — don't gate on isPlaying() which can
@@ -90,7 +140,7 @@
                     const item = Spicetify.Player.data?.item;
                     if (item?.uri) {
                         lastTrackUri = item.uri;
-                        const posMs   = Spicetify.Player.getProgress();
+                        const posMs   = songPosition();
                         const durMs   = parseInt(item.metadata?.["duration"] || item.duration_ms || 0);
                         const playing = Spicetify.Player.isPlaying();
                         await sendTrackAndLyrics(item);
@@ -148,7 +198,7 @@
                         console.log("[LyricsBridge] Skip instrumental: no synced lyrics available");
                         return;
                     }
-                    const posMs = Spicetify.Player.getProgress();
+                    const posMs = songPosition();
                     // Find the first lyric line that starts AFTER the current position
                     const nextLine = currentLyrics.synced.find(line => line.startMs > posMs + 500);
                     if (nextLine) {
@@ -740,7 +790,7 @@
         if (!item) return;
         const durMs = parseInt(item.metadata?.["duration"] || item.duration_ms || 0);
         const playing = Spicetify.Player.isPlaying();
-        send({ type: "position", position_ms: Spicetify.Player.getProgress(),
+        send({ type: "position", position_ms: songPosition(),
                duration_ms: durMs, is_playing: playing });
         if (!playing) send({ type: "paused" });
         wasPlaying = playing;
@@ -899,7 +949,7 @@
 
         const item     = data.item;
         const trackUri = item.uri || "";
-        const posMs    = Spicetify.Player.getProgress();
+        const posMs    = songPosition();
         const durMs    = parseInt(item.metadata?.["duration"] || item.duration_ms || 0);
         const playing  = Spicetify.Player.isPlaying();
 
@@ -913,6 +963,7 @@
             return;
         }
         wasPlaying = true;
+        checkPosition();
 
         // New track (or just connected) — send full track+lyrics
         if (trackUri !== lastTrackUri) {

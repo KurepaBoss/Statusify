@@ -322,6 +322,8 @@ mod tests {
         let has = |names: &'static [&'static str]| move |n: &str| names.contains(&n);
         assert_eq!(terminal_from(Some("foot"), has(&["foot", "kitty"])), Some(("foot".into(), vec!["-e".into()])));
         // $TERMINAL names something that is not installed: fall back.
+        // KDE Plasma: no $TERMINAL, only Konsole.
+        assert_eq!(terminal_from(None, has(&["konsole"])), Some(("konsole".into(), vec!["-e".into()])));
         assert_eq!(terminal_from(Some("kitty"), has(&["gnome-terminal"])), Some(("gnome-terminal".into(), vec!["--".into()])));
         assert_eq!(terminal_from(None, has(&["wezterm", "xterm"])), Some(("wezterm".into(), vec!["start".into(), "--".into()])));
         assert_eq!(terminal_from(Some("/opt/term/myterm"), has(&["/opt/term/myterm"])).unwrap().1, vec!["-e".to_string()]);

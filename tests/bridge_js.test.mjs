@@ -382,3 +382,73 @@ test("a track change that only the 500 ms poll notices also abandons the request
   assert.equal(signals[0].aborted, true);
   assert.equal(signals[1].aborted, false);
 });
+
+// ── Position: the clock against what is really heard ─────────
+
+/** A player whose report was `late` ms ahead of the sound, as after a stall. */
+async function stalled(t, { late = 900, answer, local = true } = {}) {
+  const b = await ready(t);
+  const st = { timestamp: Date.now(), positionAsOfTimestamp: 0 };
+  b.report = (pos) => Object.assign(st, { timestamp: Date.now(), positionAsOfTimestamp: pos });
+  b.late = late;
+  b.player.origin = { _state: st };
+  b.player.getProgress = () => (b.playing ? Date.now() - st.timestamp : 0) + st.positionAsOfTimestamp;
+  b.asked = 0;
+  Spicetify.Platform.PlaybackAPI = { _isLocal: local };
+  Spicetify.Platform.PlayerAPI = {
+    _contextPlayer: {
+      getPositionState: async () => {
+        b.asked++;
+        return { position: BigInt(Math.max(0, Math.round(answer ? answer() : b.player.getProgress() - b.late))) };
+      },
+    },
+  };
+  /** How far the last position sent is ahead of the sound. */
+  b.ahead = () => b.of("position").at(-1).position_ms - (b.player.getProgress() - b.late);
+  // Line up with the 500 ms poll, so that the last position is a fresh one.
+  b.toPoll = async (ms) => {
+    await b.advance(ms);
+    const n = b.of("position").length;
+    for (let i = 0; i < 60 && b.of("position").length === n; i++) await b.advance(10);
+  };
+  return b;
+}
+
+test("a song that stalled while loading is reported where it is heard", async (t) => {
+  const b = await stalled(t);
+  await b.toPoll(5000);
+  assert.ok(Math.abs(b.ahead()) <= 20, `${b.ahead()} ms ahead`);
+});
+
+test("the correction ends with the player's next report", async (t) => {
+  const b = await stalled(t);
+  await b.toPoll(5000);
+  b.report(60_000); // a seek; this time the sound starts at once
+  b.late = 0;
+  await b.toPoll(0);
+  assert.ok(Math.abs(b.ahead()) <= 20, `${b.ahead()} ms off after a seek`);
+  await b.toPoll(3000);
+  assert.ok(Math.abs(b.ahead()) <= 20);
+});
+
+test("an answer that stands still is not used", async (t) => {
+  const b = await stalled(t, { answer: () => 1234 });
+  await b.toPoll(5000);
+  assert.ok(b.asked > 3);
+  assert.equal(b.of("position").at(-1).position_ms, b.player.getProgress());
+});
+
+test("the player is not asked while another device plays", async (t) => {
+  const b = await stalled(t, { local: false });
+  await b.toPoll(3000);
+  assert.equal(b.asked, 0);
+  assert.equal(b.of("position").at(-1).position_ms, b.player.getProgress());
+});
+
+test("a player that never answers does not stop the reports", async (t) => {
+  const b = await stalled(t);
+  Spicetify.Platform.PlayerAPI._contextPlayer.getPositionState = () => (b.asked++, new Promise(() => {}));
+  await b.toPoll(8000);
+  assert.ok(b.asked >= 2 && b.asked <= 4, `${b.asked} questions`);
+  assert.equal(b.of("position").at(-1).position_ms, b.player.getProgress());
+});

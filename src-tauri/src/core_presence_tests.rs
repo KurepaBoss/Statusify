@@ -1361,3 +1361,25 @@ fn a_template_that_comes_out_empty_falls_back() {
     assert_eq!(build_activity(&s, &[], false, &quoted, BASE_MS)["state"], "— ");
     assert_eq!(build_activity(&s, &["hi there".to_string()], false, &quoted, BASE_MS)["state"], "“hi there”");
 }
+
+#[test]
+fn a_long_lyric_goes_on_where_the_album_is() {
+    assert_eq!(wrap_lyric(&["Short and sweet"]), None);
+    assert_eq!(wrap_lyric(&[]), None);
+    let two = wrap_lyric(&["The rain is on the window", "And nobody is home"]).unwrap();
+    assert_eq!(two, ("The rain is on the window".into(), "And nobody is home".into()));
+    let one = wrap_lyric(&["Walking all the way across the frozen river tonight"]).unwrap();
+    assert_eq!(format!("{} {}", one.0, one.1), "Walking all the way across the frozen river tonight");
+    assert!(one.0.chars().count().abs_diff(one.1.chars().count()) < 10, "{one:?}");
+    // No space to part it at: Discord has to cut it.
+    assert_eq!(wrap_lyric(&["長".repeat(60).as_str()]), None);
+
+    let lines = vec!["The rain is on the window".to_string(), "And nobody is home".to_string()];
+    let input = |lines| ActivityInput { title: "T", artist: "A", album: "Album", art: "", uri: "", lines, timing: None };
+    let on = activity(&input(&lines), &Settings::default(), 0);
+    assert_eq!((on["state"].as_str(), on["assets"]["large_text"].as_str()), (Some("The rain is on the window"), Some("And nobody is home")));
+    let off = activity(&input(&lines), &Settings { wrap_lyrics: false, ..Default::default() }, 0);
+    assert_eq!((off["state"].as_str(), off["assets"]["large_text"].as_str()), (Some("The rain is on the window, And nobody is home"), Some("Album")));
+    let short = activity(&input(&lines[1..]), &Settings::default(), 0);
+    assert_eq!(short["assets"]["large_text"], "Album");
+}

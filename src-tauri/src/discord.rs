@@ -314,6 +314,7 @@ pub async fn run_on(link: &Link, prefix: &str, app_id: String, mut rx: mpsc::Unb
                                 }
                             }
                         });
+                        let mut reader_done = false;
                         let mut pending: Option<Update> = None;
                         // The SET_ACTIVITY Discord has not answered yet, and
                         // when it went out (see ACK_TIMEOUT).
@@ -362,14 +363,19 @@ pub async fn run_on(link: &Link, prefix: &str, app_id: String, mut rx: mpsc::Unb
                                     link.say(&format!("Discord did not answer SET_ACTIVITY in {} s — reconnecting", ACK_TIMEOUT.as_secs()));
                                     break Ended::Dropped;
                                 }
-                                _ = &mut reader => break Ended::Dropped,
+                                _ = &mut reader => { reader_done = true; break Ended::Dropped },
                                 _ = link.reconnect.notified() => break Ended::Requested,
                             }
                         };
-                        reader.abort();
                         // The read half lives in the reader: wait until it is
                         // dropped, so the socket is closed before the redial.
-                        let _ = reader.await;
+                        // Never await a handle that already finished: tokio
+                        // panics ("JoinHandle polled after completion"), and
+                        // with panic = "abort" that kills the whole app.
+                        if !reader_done {
+                            reader.abort();
+                            let _ = reader.await;
+                        }
                         drop(wr);
                         link.connected.store(false, Ordering::Relaxed);
                         quiet_hangup = matches!(ended, Ended::Cleared);
