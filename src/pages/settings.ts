@@ -4,6 +4,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { call, onSnapshot, player, position, seek, type Snapshot } from "../api";
 import { getPrefs, initTheme, onPrefs, refreshPrefs, setPrefs, type Prefs } from "./settings_theme";
 import { availableText, changelogText, checkFailedMessage, checkMessage, installLabel, shouldAutoShow, updateDescription, type CheckResult, type UpdateInfo } from "./settings_update";
+import { guideStatus, guideSteps, type GuideState, type Player } from "./settings_guide";
 import "./settings.css";
 
 initTheme();
@@ -31,7 +32,7 @@ function reg<T extends HTMLElement>(el: T, fn: (el: T) => void): T {
   run();
   return el;
 }
-const syncAll = () => syncs.forEach((f) => f());
+const syncAll = () => [...syncs].forEach((f) => f());
 
 // ── toasts and dialogs ───────────────────────────────────────────
 let toastEl: HTMLElement;
@@ -208,6 +209,8 @@ const section = (title: string, sub?: string) => h("div", "set-section", h("h2",
 
 // ── helpers over backend state ───────────────────────────────────
 const core = () => (snap?.extras?.core ?? {}) as Record<string, any>;
+/** Spotify itself is connected (bridge_connected is true for YouTube Music too). */
+const spotifyLive = () => !!(snap?.extras?.spotify_bridge ?? snap?.bridge_connected);
 const windowsState = () => (snap?.extras?.windows ?? {}) as Record<string, any>;
 
 /** Write a setting. The page and the theme answer at once; a refusal rolls back. */
@@ -747,13 +750,13 @@ function build(): HTMLElement {
   const spotify = card([
     {
       title: "Lyrics connection",
-      desc: () => (snap?.bridge_connected ? "Statusify is reading Spotify through Spicetify." : "Statusify reads Spotify, and gets the lyrics, through Spicetify."),
-      ctl: value(() => (snap?.bridge_connected ? "Connected" : "Not connected"), 100, () => !!snap?.bridge_connected),
+      desc: () => (spotifyLive() ? "Statusify is reading Spotify through Spicetify." : "Statusify reads Spotify, and gets the lyrics, through Spicetify."),
+      ctl: value(() => (spotifyLive() ? "Connected" : "Not connected"), 100, () => spotifyLive()),
     },
     {
       title: "Set up or repair",
       desc: "Installs Spicetify if it is missing and adds Statusify's lyrics bridge. Spotify restarts once. Needs the Spotify desktop app, not the Microsoft Store version.",
-      ctl: btn("Set up…", () => spotifySetupDialog(false)),
+      ctl: btn("Set up…", () => guideDialog("spotify")),
     },
   ]);
 
@@ -773,6 +776,11 @@ function build(): HTMLElement {
       title: "Use YouTube Music",
       desc: "For the free Pear Desktop app (github.com/pear-devs/pear-desktop), not the browser. Lyrics come from LRCLIB.",
       ctl: prefSwitch("ytmusic"),
+    },
+    {
+      title: "Setup guide",
+      desc: "Shows the steps and ticks them off as you go. Opening it turns YouTube Music on.",
+      ctl: btn("Set up…", () => guideDialog("ytmusic")),
     },
     {
       title: "Connection",
@@ -911,35 +919,125 @@ function appIdDialog(firstRun: boolean) {
         }
         // The connection starts straight away; no restart needed.
         window.setTimeout(() => toast(shell.rpc_disabled ? "Saved. Discord sharing stays off." : "Saved. Connecting to Discord…"), 50);
-        if (firstRun && !snap?.bridge_connected) window.setTimeout(() => spotifySetupDialog(true), 400);
+        if (firstRun && !snap?.bridge_connected) window.setTimeout(playerDialog, 400);
       },
     },
   ]);
 }
 
-/** Spicetify and the lyrics bridge: what it does, then run the setup script in its own window. */
-function spotifySetupDialog(firstRun: boolean) {
+/** First start, after the Application ID: which player to connect. */
+function playerDialog() {
+  const pick = (name: string, desc: string, player: Player) => {
+    const b = h("button", "set-pick", h("b", "", name), h("span", "", desc));
+    b.addEventListener("click", () => {
+      back.remove();
+      guideDialog(player);
+    });
+    return b;
+  };
+  const back = dialog("Where do you listen to music?", [
+    h("div", "set-picks",
+      pick("Spotify", "With the Spotify desktop app", "spotify"),
+      pick("YouTube Music", "With the free app Pear Desktop", "ytmusic")),
+    h("p", "set-dialog-text small", "You can use both. The other one is in Settings whenever you want it."),
+  ], [{ text: "Later", kind: "ghost" }]);
+  back.querySelector<HTMLElement>(".set-pick")?.focus();
+}
+
+/** The steps for one player, ticked off live as they get done. */
+function guideDialog(player: Player) {
+  let started = false;
+  const state = (): GuideState => ({
+    spotify: spotifyLive(),
+    ytmusic: String(snap?.extras?.ytmusic?.status || "off"),
+    uri: snap?.track?.uri ?? "",
+    linux: false,
+  });
   const err = h("div", "set-dialog-err");
-  dialog(firstRun ? "Now connect Spotify" : "Set up Spotify lyrics", [
-    h("p", "set-dialog-text", "Statusify reads what's playing, and gets the lyrics, from the Spotify desktop app through Spicetify."),
-    h("p", "set-dialog-text", "Setup installs Spicetify if it's missing and adds Statusify's lyrics bridge. A window shows its progress, and Spotify restarts once at the end. It needs the Spotify app from spotify.com, not the Microsoft Store version."),
-    err,
-  ], [
-    { text: firstRun ? "Not now" : "Cancel", kind: "ghost" },
-    {
-      text: "Set up (restarts Spotify)",
-      kind: "primary",
-      run: async () => {
-        try {
-          await call("core", "repair_bridge");
-        } catch (e) {
-          err.textContent = String(e);
+  const list = h("ol", "set-guide");
+  const rows = guideSteps(player, state()).map((s) => {
+    const body = h("div", "", h("b", "", s.title), h("p", "", s.text));
+    if (s.link) {
+      const { text, url } = s.link;
+      const a = h("a", "set-link", text);
+      a.href = "#";
+      a.addEventListener("click", (e) => {
+        e.preventDefault();
+        void openUrl(url).catch(() => undefined);
+      });
+      body.append(a);
+    }
+    const li = h("li", "", h("span", "mark"), body);
+    list.append(li);
+    return li;
+  });
+  const status = h("p", "set-guide-status");
+  status.setAttribute("role", "status");
+  const turnOn = async () => {
+    err.textContent = "";
+    try {
+      await setPref("ytmusic", true);
+    } catch (e) {
+      err.textContent = String(e);
+    }
+  };
+  const action: DialogBtn = player === "spotify"
+    ? {
+        text: "Set up (restarts Spotify)",
+        kind: "primary",
+        run: async () => {
+          err.textContent = "";
+          try {
+            await call("core", "repair_bridge");
+            started = true;
+          } catch (e) {
+            err.textContent = String(e);
+          }
+          syncAll();
           return false;
-        }
-        window.setTimeout(() => toast("Setup started. Follow the window that just opened."), 50);
-      },
-    },
+        },
+      }
+    : {
+        // Pear Desktop is only asked again after the setting was off for a moment.
+        text: "Ask again",
+        kind: "primary",
+        run: async () => {
+          try {
+            await setPref("ytmusic", false);
+            await new Promise((r) => window.setTimeout(r, 1500));
+          } catch {
+            /* turning it on below reports what is wrong */
+          }
+          await turnOn();
+          return false;
+        },
+      };
+  const back = dialog(player === "spotify" ? "Set up Spotify" : "Set up YouTube Music", [list, status, err], [
+    { text: "Close", kind: "ghost" },
+    action,
   ]);
+  const [closeBtn, actionBtn] = [...back.querySelectorAll<HTMLButtonElement>(".set-dialog-btns button")];
+  const run = () => {
+    if (!back.isConnected) {
+      syncs.splice(syncs.indexOf(run), 1);
+      return;
+    }
+    const s = state();
+    const steps = guideSteps(player, s);
+    const next = steps.findIndex((x) => !x.done);
+    rows.forEach((li, i) => {
+      li.classList.toggle("done", steps[i].done);
+      li.classList.toggle("next", i === next);
+      li.querySelector(".mark")!.textContent = steps[i].done ? "✓" : String(i + 1);
+    });
+    status.textContent = guideStatus(player, s, started);
+    status.classList.toggle("on", next < 0);
+    closeBtn.textContent = next < 0 ? "Done" : "Close";
+    actionBtn.hidden = player === "ytmusic" ? s.ytmusic !== "denied" : next < 0;
+  };
+  syncs.push(run);
+  run();
+  if (player === "ytmusic" && !P().ytmusic) void turnOn();
 }
 
 /** True while a key press belongs to a text field (or similar), not to the app. */

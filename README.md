@@ -1,9 +1,9 @@
 <div align="center">
   <img src="docs/logo.png" width="128" alt="The Statusify logo" />
-  <h1>Statusify v3.1.0</h1>
+  <h1>Statusify v3.1.1</h1>
   <p><strong>Synced Spotify and YouTube Music lyrics on your Discord status. Free and open source, for Windows, with beta Linux support.</strong></p>
 
-  ![Statusify v3.1.0](https://img.shields.io/badge/Statusify-v3.1.0-brightgreen?style=for-the-badge)
+  ![Statusify v3.1.1](https://img.shields.io/badge/Statusify-v3.1.1-brightgreen?style=for-the-badge)
   ![Platform: Windows 10/11](https://img.shields.io/badge/Platform-Windows%2010%2F11-0078d6?style=for-the-badge)
   ![Linux: beta](https://img.shields.io/badge/Linux-beta-fcc624?style=for-the-badge&logo=linux&logoColor=black)
   ![License: MIT](https://img.shields.io/badge/License-MIT-yellow?style=for-the-badge)
@@ -31,20 +31,15 @@ Version 3 is a rewrite in Rust and [Tauri](https://tauri.app). It replaces the P
 
 ---
 
-## 🆕 What's New in v3.1.0
+## 🆕 What's New in v3.1.1
 
-**YouTube Music support.** Statusify can now follow YouTube Music as well as Spotify, with synced lyrics on your Discord status. YouTube Music has no official desktop app, so you need the free [Pear Desktop](https://github.com/pear-devs/pear-desktop) app; YouTube Music in a browser doesn't work.
+**A setup guide for Spotify and YouTube Music.** On the first start Statusify now asks where you listen to music, then shows the steps for it and ticks them off as they're done. Already using Statusify? The same guides are under **Settings → Spotify lyrics → Set up…** and **Settings → YouTube Music → Set up…**.
 
-1. Install Pear Desktop from its [download page](https://github.com/pear-devs/pear-desktop/releases/latest) and open it.
-2. In Pear Desktop, turn on **Plugins → API Server**.
-3. In Statusify, turn on **Settings → YouTube Music → Use YouTube Music**.
-4. Pear Desktop asks whether Statusify may connect. Press **Allow**, then play a song.
+**Fixed:** Settings said Spotify was connected when only YouTube Music was.
 
-You don't need Spotify for this. If both are open, your status follows the one that started playing last. Lyrics for YouTube Music come from LRCLIB, so some songs have none, and music videos that are longer or shorter than the song often don't either. The support is new and was tested mostly on Linux: if something is wrong on Windows, please open an [issue](https://github.com/KurepaBoss/Statusify/issues).
+**New in v3.1: YouTube Music support.** Statusify can follow YouTube Music as well as Spotify, with synced lyrics on your Discord status. YouTube Music has no official desktop app, so you need the free [Pear Desktop](https://github.com/pear-devs/pear-desktop) app; YouTube Music in a browser doesn't work. The setup guide takes you through it. You don't need Spotify for this, and if both are open, your status follows the one that started playing last. Lyrics for YouTube Music come from LRCLIB, so some songs have none, and music videos that are longer or shorter than the song often don't either. The support is new and was tested mostly on Linux: if something is wrong on Windows, please open an [issue](https://github.com/KurepaBoss/Statusify/issues).
 
-**The time on your Discord status is right after you jump** to another part of a song during a long line or an instrumental break. It used to stay where it was until the next line.
-
-Notes for v3.0.1 and earlier are on the [Releases page](https://github.com/KurepaBoss/Statusify/releases).
+Notes for earlier versions are on the [Releases page](https://github.com/KurepaBoss/Statusify/releases).
 
 ---
 
@@ -137,7 +132,7 @@ Linux support is new and still in beta. There is no installer or package yet: bu
 
 *Why that name?* Discord labels a Rich Presence activity with the name of the application that sent it, so a *Listening* activity reads **Listening to &lt;your application's name&gt;**. With **Song in the member list** on (the default) Statusify also asks Discord to show the song under your name in the member list instead of the application's name.
 
-**2. Connect Spotify.** Right after you save the Application ID, Statusify offers **Now connect Spotify**. Press **Set up (restarts Spotify)**. (If you skip it, the same button is under **Settings → Spotify lyrics → Set up…**, next to a line saying whether the lyrics connection is up.) Statusify installs [Spicetify](https://spicetify.app) if you don't have it and registers its lyrics bridge in Spotify by running a bundled PowerShell script, `setup-spicetify.ps1`, in a window that shows its progress. Two things to know:
+**2. Connect Spotify.** Right after you save the Application ID, Statusify asks where you listen to music. Pick **Spotify** (for YouTube Music, see [below](#youtube-music)) and it shows the steps, ticking them off as they're done. Press **Set up (restarts Spotify)**. (If you skip it, the same button is under **Settings → Spotify lyrics → Set up…**, next to a line saying whether the lyrics connection is up.) Statusify installs [Spicetify](https://spicetify.app) if you don't have it and registers its lyrics bridge in Spotify by running a bundled PowerShell script, `setup-spicetify.ps1`, in a window that shows its progress. Two things to know:
 - It finishes with `spicetify apply`, which patches Spotify's interface and **restarts Spotify**. Music stops for a few seconds, so do it between songs, not mid-chorus.
 - It runs as you, not as administrator. Spicetify refuses to run elevated, and it patches the per-user Spotify install.
 
@@ -150,7 +145,7 @@ YouTube Music has no official desktop app, so Statusify works with **[Pear Deskt
 1. Do step 1 of [First run](#first-run) (the Discord application). You can skip Spotify's step 2 if you only use YouTube Music.
 2. Install Pear Desktop from its [download page](https://github.com/pear-devs/pear-desktop/releases/latest) and open it.
 3. In Pear Desktop, turn on **Plugins → API Server**.
-4. In Statusify, turn on **Settings → YouTube Music → Use YouTube Music**.
+4. In Statusify, turn on **Settings → YouTube Music → Use YouTube Music**. (Picking **YouTube Music** on the first start does this for you, and **Set up…** in the same place shows these steps and ticks them off.)
 5. Pear Desktop asks whether Statusify may connect. Press **Allow**, then play a song.
 
 Good to know:

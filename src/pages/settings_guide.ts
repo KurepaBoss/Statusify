@@ -1,0 +1,93 @@
+// The steps of the setup guide and which of them are done, kept free of the
+// DOM and of imports so they are testable on their own
+// (tests/settings_guide.test.mjs, run with `node --test`).
+
+export type Player = "spotify" | "ytmusic";
+export type Step = {
+  title: string;
+  text: string;
+  done: boolean;
+  /** A download page that belongs to the step. */
+  link?: { text: string; url: string };
+};
+export type GuideState = {
+  /** Spotify is connected through Spicetify. */
+  spotify: boolean;
+  /** extras.ytmusic.status: off | searching | waiting | denied | connected */
+  ytmusic: string;
+  /** Uri of the song Statusify is following, or "". */
+  uri: string;
+  linux: boolean;
+};
+
+export const PEAR_URL = "https://github.com/pear-devs/pear-desktop/releases/latest";
+export const SPOTIFY_URL = "https://www.spotify.com/download/";
+export const SPICETIFY_URL = "https://spicetify.app/";
+
+export const isYtMusic = (uri: string) => uri.startsWith("ytmusic:");
+
+/** A later step that is done means the ones before it are too. */
+function settle(steps: Step[]): Step[] {
+  let last = -1;
+  steps.forEach((s, i) => s.done && (last = i));
+  return steps.map((s, i) => ({ ...s, done: i <= last }));
+}
+
+export function guideSteps(player: Player, s: GuideState): Step[] {
+  if (player === "ytmusic") {
+    const answered = s.ytmusic === "connected";
+    const found = answered || s.ytmusic === "waiting" || s.ytmusic === "denied";
+    return settle([
+      {
+        title: "Install Pear Desktop and open it",
+        text: "YouTube Music has no desktop app of its own. Pear Desktop is a free one, made by the community. YouTube Music in a browser doesn't work.",
+        done: found,
+        link: { text: "Download Pear Desktop ↗", url: PEAR_URL },
+      },
+      { title: "Turn on its API Server", text: "In Pear Desktop's menu, click Plugins, then API Server.", done: found },
+      { title: "Press Allow", text: "Pear Desktop asks whether Statusify may connect.", done: answered },
+      { title: "Play a song", text: "Your status appears on Discord by itself.", done: answered && isYtMusic(s.uri) },
+    ]);
+  }
+  const steps: Step[] = [
+    {
+      title: "Install Spotify and log in",
+      text: s.linux ? "You need the desktop app, not the web player." : "You need the desktop app from spotify.com, not the one from the Microsoft Store.",
+      done: false,
+      link: { text: "Download Spotify ↗", url: SPOTIFY_URL },
+    },
+  ];
+  if (s.linux) {
+    steps.push({
+      title: "Install Spicetify",
+      text: "The free tool that lets Statusify read the lyrics from Spotify.",
+      done: false,
+      link: { text: "Get Spicetify ↗", url: SPICETIFY_URL },
+    });
+  }
+  steps.push(
+    {
+      title: "Press Set up below",
+      text: s.linux
+        ? "A terminal opens and shows the progress. Spotify restarts once."
+        : "A window opens and does the rest, including installing the free tool Spicetify. Spotify restarts once.",
+      done: s.spotify,
+    },
+    { title: "Play a song", text: "Your status appears on Discord by itself.", done: s.spotify && s.uri !== "" && !isYtMusic(s.uri) },
+  );
+  return settle(steps);
+}
+
+/** The line under the steps: what is happening now. */
+export function guideStatus(player: Player, s: GuideState, setupStarted: boolean): string {
+  const steps = guideSteps(player, s);
+  if (steps.every((x) => x.done)) return "All set. You can close this.";
+  if (player === "ytmusic") {
+    if (s.ytmusic === "connected") return "Connected. Now play a song.";
+    if (s.ytmusic === "waiting") return "Found Pear Desktop. Press Allow there.";
+    if (s.ytmusic === "denied") return "Pear Desktop said no. Press Ask again, then Allow.";
+    return "Looking for Pear Desktop…";
+  }
+  if (s.spotify) return "Connected. Now play a song.";
+  return setupStarted ? "Setup is running. Follow the window that opened." : "";
+}

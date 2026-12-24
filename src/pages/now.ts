@@ -25,7 +25,7 @@ const TEMPLATE = `
   <header class="np-head">
     <div class="np-cover"><div class="ph">${icon("note")}</div><img alt=""><img alt=""></div>
     <div class="np-meta">
-      <div class="np-trow"><span class="np-title">Waiting for Spotify…</span><button class="np-like" data-k="like" title="Like (Ctrl+L)" hidden>${icon("heart_o")}</button></div>
+      <div class="np-trow"><span class="np-title">Waiting for music…</span><button class="np-like" data-k="like" title="Like (Ctrl+L)" hidden>${icon("heart_o")}</button></div>
       <div class="np-artist"></div>
       <div class="np-info"></div>
     </div>
@@ -279,7 +279,7 @@ function renderHeader(s: Snapshot) {
   const t = s.track;
   const uri = t?.uri ?? "";
   if (uri !== trackUri) trackSwap(uri);
-  setText(elTitle, t ? t.title : "Waiting for Spotify…");
+  setText(elTitle, t ? t.title : "Waiting for music…");
   setText(elArtist, t ? t.artist : "");
   setText(elInfo, infoText(s));
   setCover(t?.album_art ?? "");

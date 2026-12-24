@@ -77,7 +77,7 @@ export function miniLyric(
   duration: number,
   status: MiniStatus = {},
 ): string {
-  if (!title) return "Waiting for Spotify…";
+  if (!title) return "Waiting for music…";
   let cur = "";
   if ((mode === "synced" || mode === "plain") && (synced.length || plain.length)) {
     cur = selectLine(mode, synced, plain, pos, duration)[0].trim();
