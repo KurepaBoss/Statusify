@@ -375,10 +375,11 @@ impl Engine {
                     self.changed();
                 }
             }
-            "hello" => crate::log(&format!(
-                "Lyrics bridge v{} connected",
-                msg.get("version").and_then(|v| v.as_str()).unwrap_or("?")
-            )),
+            "hello" => {
+                let v = msg.get("version").and_then(|v| v.as_str()).unwrap_or("?");
+                crate::log(&format!("Lyrics bridge v{v} connected"));
+                self.core.with(|c| c.bridge_version = v.into());
+            }
             "lyrics" => self.on_lyrics(msg),
             "lyrics_prefetch" => self.on_prefetch(msg),
             "beats" => self.on_beats(msg),

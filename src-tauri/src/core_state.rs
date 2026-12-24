@@ -49,6 +49,8 @@ pub struct CoreData {
     pub bridge_warning: String,
     /// The bridge running inside Spotify differs from the one we ship.
     pub bridge_outdated: bool,
+    /// The version the bridge gave when it last connected.
+    pub bridge_version: String,
     pub sleep: SleepTimer,
 }
 

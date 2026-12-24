@@ -1,9 +1,9 @@
 <div align="center">
   <img src="docs/logo.png" width="128" alt="The Statusify logo" />
-  <h1>Statusify v3.5.1</h1>
+  <h1>Statusify v3.5.2</h1>
   <p><strong>Synced Spotify and YouTube Music lyrics on your Discord status. Free and open source, for Windows and Linux.</strong></p>
 
-  ![Statusify v3.5.1](https://img.shields.io/badge/Statusify-v3.5.1-brightgreen?style=for-the-badge)
+  ![Statusify v3.5.2](https://img.shields.io/badge/Statusify-v3.5.2-brightgreen?style=for-the-badge)
   ![Platform: Windows 10/11](https://img.shields.io/badge/Platform-Windows%2010%2F11-0078d6?style=for-the-badge)
   ![Platform: Linux](https://img.shields.io/badge/Platform-Linux-fcc624?style=for-the-badge&logo=linux&logoColor=black)
   ![License: MIT](https://img.shields.io/badge/License-MIT-yellow?style=for-the-badge)
@@ -33,13 +33,13 @@ Version 3 is a rewrite in Rust and [Tauri](https://tauri.app). It replaces the P
 
 ---
 
-## 🆕 What's New in v3.5.1
+## 🆕 What's New in v3.5.2
 
-**Fixes lyrics that show up spelled backwards.** They came that way from the Spicy Lyrics server, which is meant for that extension only. Statusify no longer uses it: lyrics now come from Spotify, and from [LRCLIB](https://lrclib.net) when Spotify has none. Backwards lyrics that were already saved are cleared.
+**On Windows, install this one by hand.** In older versions, **Install update** closes Statusify and nothing happens. Quit Statusify (also from the icon next to the clock), then download and run [Statusify-Setup.exe](https://github.com/KurepaBoss/Statusify/releases/latest/download/Statusify-Setup.exe). Your settings and history stay. From this version on, the button works.
 
-**After updating, press Settings → Spotify lyrics → Set up… once.** It puts the new version of the lyrics bridge into Spotify, and Spotify restarts. Until you do, lyrics come from LRCLIB for most songs.
+**Updates finish by themselves.** The part of Statusify that runs inside Spotify is now updated together with the app, so you don't have to press **Set up…** again after an update. If Spotify was open, restart it when you like; Statusify shows a message until you do.
 
-**What you'll notice.** A few songs may have no synced lyrics any more, and words no longer light up one by one on songs you haven't played before. Statusify also stops sending your Spotify token anywhere.
+**Backwards lyrics (fixed in v3.5.1).** If you come from an older version, this update fixes those too. Lyrics now come from Spotify, and from [LRCLIB](https://lrclib.net) when Spotify has none.
 
 Notes for earlier versions are on the [Releases page](https://github.com/KurepaBoss/Statusify/releases).
 
@@ -221,8 +221,11 @@ Discord shows your status under the name of an application, and Statusify doesn'
 **It's stuck on connecting to Spotify. What do I do?**
 Check that your Spotify is from [spotify.com](https://www.spotify.com/download/) and not from the Microsoft Store, because that one doesn't work. Then close Spotify fully, open it again and press **Settings → Spotify lyrics → Set up…**.
 
+**I press "Install update", Statusify closes, and it's still the old version. What now?**
+That's a bug on Windows in version 3.5.1 and older. Quit Statusify, then download and run [Statusify-Setup.exe](https://github.com/KurepaBoss/Statusify/releases/latest/download/Statusify-Setup.exe) once. It installs over the old version and keeps your settings. After that, the button works.
+
 **The lyrics are spelled backwards. How do I fix it?**
-Update to version 3.5.1 or newer (**Settings → Updates → Check now**), then press **Settings → Spotify lyrics → Set up…** once.
+Update to the newest version (**Settings → Updates → Check now**), then restart Spotify.
 
 **The lyrics stopped after Spotify updated. How do I fix it?**
 Press **Settings → Spotify lyrics → Set up…** again. Spotify updates remove the part that sends the lyrics, and this puts it back.

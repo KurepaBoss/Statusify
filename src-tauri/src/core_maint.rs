@@ -43,8 +43,11 @@ pub const SETUP_PS1: &[u8] = include_bytes!("../resources/setup-spicetify.ps1");
 const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+/// CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP: outlives us, unseen. Not
+/// DETACHED_PROCESS: PowerShell started that way exits at once with code 0 and
+/// runs nothing, so up to v3.5.1 the app closed and never updated.
 #[cfg(windows)]
-const DETACHED: u32 = 0x0000_0008 | 0x0000_0200; // DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+const BACKGROUND: u32 = CREATE_NO_WINDOW | 0x0000_0200;
 
 // ── Updates ───────────────────────────────────────────────────────
 
@@ -333,7 +336,7 @@ pub fn launch_silent_update(setup: &Path) -> std::io::Result<()> {
     let cmd = format!("Start-Sleep -Seconds 3; & '{}' /S /R /UPDATE", setup.display().to_string().replace('\'', "''"));
     std::process::Command::new("powershell")
         .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &cmd])
-        .creation_flags(DETACHED)
+        .creation_flags(BACKGROUND)
         .spawn()
         .map(|_| ())
 }
@@ -390,6 +393,36 @@ pub fn install_bridge(appdata: &Path, ours: &[u8]) -> Result<BridgeInstall, Stri
         }
     };
     Ok(BridgeInstall { path: dest, copied, needs_apply: bridge_needs_apply(appdata, ours) })
+}
+
+/// The version line inside a bridge file; None when it isn't one of ours.
+pub fn bridge_version(js: &[u8]) -> Option<String> {
+    let s = String::from_utf8_lossy(js);
+    let rest = s.split_once("BRIDGE_VERSION = \"")?.1;
+    Some(rest.split_once('"')?.0.to_string())
+}
+
+/// Bring the copy inside Spotify up to date without Spicetify: `spicetify
+/// apply` copies the extension there unchanged, so replacing an older bridge
+/// of ours does the same. Spotify reads it when it next starts and is left
+/// running. Only an existing bridge is replaced: the first set-up, and one
+/// after a Spotify update wiped it, need Spicetify. The new file is renamed
+/// into place, so Spotify never sees half of one.
+pub fn update_injected_bridge(appdata: &Path, ours: &[u8]) -> Result<(), String> {
+    let path = injected_bridge_path(appdata);
+    let old = std::fs::read(&path).map_err(|e| e.to_string())?;
+    if bridge_version(&old).is_none() {
+        return Err("the file there is not a Statusify bridge".into());
+    }
+    let staged = path.with_extension("js.statusify");
+    let done = std::fs::write(&staged, ours)
+        .and_then(|_| std::fs::metadata(&path))
+        .and_then(|m| std::fs::set_permissions(&staged, m.permissions()))
+        .and_then(|_| std::fs::rename(&staged, &path));
+    if done.is_err() {
+        let _ = std::fs::remove_file(&staged);
+    }
+    done.map_err(|e| e.to_string())
 }
 
 /// Write the setup script and bridge to a stable folder for the repair.
@@ -783,6 +816,42 @@ mod tests {
         let (s, b) = stage_repair_files(&appdata.join("stage")).unwrap();
         assert_eq!(std::fs::read(s).unwrap(), if cfg!(windows) { SETUP_PS1 } else { include_bytes!("../resources/setup-spicetify.sh").as_slice() });
         assert_eq!(std::fs::read(b).unwrap(), BRIDGE_JS);
+        let _ = std::fs::remove_dir_all(appdata);
+    }
+
+    /// The installer has to really start: the flags once made PowerShell exit
+    /// without running it, and "Install update" only closed the app.
+    #[cfg(windows)]
+    #[test]
+    fn the_silent_update_runs_the_installer() {
+        let d = tmp("silent update");
+        let (setup, out) = (d.join("setup.cmd"), d.join("ran.txt"));
+        std::fs::write(&setup, "@echo off\r\necho %* > \"%~dp0ran.txt\"\r\n").unwrap();
+        launch_silent_update(&setup).unwrap();
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(40);
+        let ran = || std::fs::read_to_string(&out).unwrap_or_default();
+        while ran().trim().is_empty() && std::time::Instant::now() < end {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+        assert_eq!(ran().trim(), "/S /R /UPDATE");
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn an_older_bridge_inside_spotify_is_replaced() {
+        let appdata = tmp("inject");
+        assert!(bridge_version(BRIDGE_JS).is_some());
+        let inj = injected_bridge_path(&appdata);
+        assert!(update_injected_bridge(&appdata, BRIDGE_JS).is_err()); // never set up
+        assert!(!inj.exists());
+        std::fs::create_dir_all(inj.parent().unwrap()).unwrap();
+        std::fs::write(&inj, b"someone else's file").unwrap();
+        assert!(update_injected_bridge(&appdata, BRIDGE_JS).is_err());
+        assert_eq!(std::fs::read(&inj).unwrap(), b"someone else's file");
+        std::fs::write(&inj, b"const BRIDGE_VERSION = \"2.3.0\";").unwrap();
+        update_injected_bridge(&appdata, BRIDGE_JS).unwrap();
+        assert!(!bridge_needs_apply(&appdata, BRIDGE_JS));
+        assert_eq!(std::fs::read_dir(inj.parent().unwrap()).unwrap().count(), 1); // nothing left behind
         let _ = std::fs::remove_dir_all(appdata);
     }
 }

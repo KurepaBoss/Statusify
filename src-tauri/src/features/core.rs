@@ -39,6 +39,8 @@ const REPAIR_DEADLINE: Duration = Duration::from_secs(300);
 /// only goes out every maint::AUTO_EVERY_MS).
 const UPDATE_POLL: Duration = Duration::from_secs(30 * 60);
 const OUTDATED_MSG: &str = "Lyrics bridge out of date in Spotify — click here to repair";
+/// The new bridge is in place, but Spotify was open and still runs the old one.
+const RESTART_MSG: &str = "Restart Spotify to finish the lyrics bridge update, or click here to do it";
 const REPAIRING_MSG: &str = "Repairing — follow the window that just opened (Spotify will restart)";
 
 #[derive(Default)]
@@ -340,11 +342,21 @@ fn clear_outdated_if_current(e: &Engine, appdata: &std::path::Path) -> bool {
     cleared
 }
 
-/// Copy our bridge into Spicetify's Extensions folder if stale, and note
-/// whether Spotify is running it (port of _install_bridge).
+/// Copy our bridge into Spicetify's Extensions folder and into Spotify if
+/// stale, and note whether Spotify still has an old one (then the user is
+/// asked to repair it).
 fn install_bridge(e: &Engine, appdata: &std::path::Path) {
     match maint::install_bridge(appdata, maint::BRIDGE_JS) {
-        Ok(r) => {
+        Ok(mut r) => {
+            if r.needs_apply {
+                match maint::update_injected_bridge(appdata, maint::BRIDGE_JS) {
+                    Ok(()) => {
+                        r.needs_apply = false;
+                        crate::log("[Bridge] Updated inside Spotify (used from its next start)");
+                    }
+                    Err(m) => crate::log(&format!("[Bridge] Could not update the copy inside Spotify: {m}")),
+                }
+            }
             if r.copied {
                 crate::log(&format!("[Bridge] Installed to: {}", r.path.display()));
             }
@@ -362,6 +374,20 @@ fn install_bridge(e: &Engine, appdata: &std::path::Path) {
         }
         Err(m) => crate::log(&m),
     }
+}
+
+/// Ask for a Spotify restart while it runs an older bridge than the one now in
+/// its files, and stop asking once it doesn't.
+fn note_restart(e: &Engine, connected: bool) {
+    static OURS: std::sync::LazyLock<Option<String>> = std::sync::LazyLock::new(|| maint::bridge_version(maint::BRIDGE_JS));
+    e.core.with(|c| {
+        let stale = connected && !c.bridge_outdated && !c.bridge_version.is_empty() && OURS.as_ref().is_some_and(|v| *v != c.bridge_version);
+        if stale && c.bridge_warning.is_empty() {
+            c.bridge_warning = RESTART_MSG.into();
+        } else if !stale && c.bridge_warning == RESTART_MSG {
+            c.bridge_warning.clear();
+        }
+    });
 }
 
 /// This install can replace itself: it came from Setup.exe (the uninstaller is
@@ -496,6 +522,7 @@ impl Core {
                 });
             }
         }
+        note_restart(e, snap.bridge_connected);
         self.push(ctx);
     }
 
@@ -989,6 +1016,33 @@ mod tests {
         let s = t.act("get_state", json!({})).unwrap();
         assert_eq!(s["bridge_outdated"], false);
         assert_eq!(s["bridge_warning"], "");
+    }
+
+    #[tokio::test]
+    async fn an_update_reaches_spotify_and_asks_for_a_restart_only_while_the_old_bridge_runs() {
+        let t = T::new("");
+        let appdata = t.dir.join("appdata");
+        std::fs::create_dir_all(appdata.join("spicetify").join("Extensions")).unwrap();
+        let injected = maint::injected_bridge_path(&appdata);
+        std::fs::create_dir_all(injected.parent().unwrap()).unwrap();
+        std::fs::write(&injected, b"const BRIDGE_VERSION = \"2.3.0\";").unwrap();
+        install_bridge(&t.engine, &appdata);
+        assert_eq!(std::fs::read(&injected).unwrap(), maint::BRIDGE_JS);
+        let warning = || t.engine.core.with(|c| c.bridge_warning.clone());
+        assert_eq!(warning(), "");
+        t.engine.handle(&json!({"type": "hello", "version": "2.3.0"}));
+        note_restart(&t.engine, true);
+        assert_eq!(warning(), RESTART_MSG);
+        note_restart(&t.engine, false); // Spotify was closed
+        assert_eq!(warning(), "");
+        t.engine.handle(&json!({"type": "hello", "version": maint::bridge_version(maint::BRIDGE_JS).unwrap()}));
+        note_restart(&t.engine, true);
+        assert_eq!(warning(), "");
+
+        // A copy that can't be replaced still gets the old message.
+        std::fs::write(&injected, b"not ours").unwrap();
+        install_bridge(&t.engine, &appdata);
+        assert_eq!(warning(), OUTDATED_MSG);
     }
 
     #[test]
