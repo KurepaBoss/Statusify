@@ -1,9 +1,9 @@
 <div align="center">
   <img src="docs/logo.png" width="128" alt="The Statusify logo" />
-  <h1>Statusify v3.1.1</h1>
+  <h1>Statusify v3.2.0</h1>
   <p><strong>Synced Spotify and YouTube Music lyrics on your Discord status. Free and open source, for Windows, with beta Linux support.</strong></p>
 
-  ![Statusify v3.1.1](https://img.shields.io/badge/Statusify-v3.1.1-brightgreen?style=for-the-badge)
+  ![Statusify v3.2.0](https://img.shields.io/badge/Statusify-v3.2.0-brightgreen?style=for-the-badge)
   ![Platform: Windows 10/11](https://img.shields.io/badge/Platform-Windows%2010%2F11-0078d6?style=for-the-badge)
   ![Linux: beta](https://img.shields.io/badge/Linux-beta-fcc624?style=for-the-badge&logo=linux&logoColor=black)
   ![License: MIT](https://img.shields.io/badge/License-MIT-yellow?style=for-the-badge)
@@ -31,13 +31,13 @@ Version 3 is a rewrite in Rust and [Tauri](https://tauri.app). It replaces the P
 
 ---
 
-## 🆕 What's New in v3.1.1
+## 🆕 What's New in v3.2.0
 
-**A setup guide for Spotify and YouTube Music.** On the first start Statusify now asks where you listen to music, then shows the steps for it and ticks them off as they're done. Already using Statusify? The same guides are under **Settings → Spotify lyrics → Set up…** and **Settings → YouTube Music → Set up…**.
+**YouTube Music Desktop App works too.** Statusify can now follow YouTube Music through [YouTube Music Desktop App](https://github.com/ytmdesktop/ytmdesktop) (also called ytmdesktop) as well as [Pear Desktop](https://github.com/pear-devs/pear-desktop). Open **Settings → YouTube Music → Set up…**, pick your app and follow the steps. If you have neither, Pear Desktop is the easier one to set up.
 
-**Fixed:** Settings said Spotify was connected when only YouTube Music was.
+**Your own picture on Discord.** Paste a link to a picture under **Settings → Discord → Your own picture** and it is shown instead of the album cover, for every song. Leave it empty to get the covers back. It has to be a link to a picture on the internet, because Discord can't load a file from your PC.
 
-**New in v3.1: YouTube Music support.** Statusify can follow YouTube Music as well as Spotify, with synced lyrics on your Discord status. YouTube Music has no official desktop app, so you need the free [Pear Desktop](https://github.com/pear-devs/pear-desktop) app; YouTube Music in a browser doesn't work. The setup guide takes you through it. You don't need Spotify for this, and if both are open, your status follows the one that started playing last. Lyrics for YouTube Music come from LRCLIB, so some songs have none, and music videos that are longer or shorter than the song often don't either. The support is new and was tested mostly on Linux: if something is wrong on Windows, please open an [issue](https://github.com/KurepaBoss/Statusify/issues).
+The YouTube Music support is new and was tested mostly on Linux: if something is wrong on Windows, please open an [issue](https://github.com/KurepaBoss/Statusify/issues).
 
 Notes for earlier versions are on the [Releases page](https://github.com/KurepaBoss/Statusify/releases).
 
@@ -48,7 +48,8 @@ Notes for earlier versions are on the [Releases page](https://github.com/KurepaB
 **Presence and lyrics**
 - 🎤 **Synced lyrics on your Discord status.** The current line is the status text of a *Listening* activity. Discord accepts only five updates every 20 seconds, so Statusify plans the updates a few seconds ahead from the lyric sheet and packs lines together before a fast passage instead of running out in the middle of one.
 - 🔗 **Title linked to Spotify**, an optional *Listen on Spotify* button (Discord hides it from you), the album cover as the activity image and the album as its hover text.
-- 🎵 **Spotify or YouTube Music.** YouTube Music works through the free Pear Desktop app; see [YouTube Music](#youtube-music).
+- 🎵 **Spotify or YouTube Music.** YouTube Music works through the free Pear Desktop or YouTube Music Desktop App; see [YouTube Music](#youtube-music).
+- 🖼️ **Your own picture** instead of the album cover, from a link (**Settings → Discord → Your own picture**).
 - 🎸 **Instrumental breaks** show text of your own choosing instead of a blank line, and an optional *Paused* status stays up while you pause.
 - 📚 **Three lyric sources**, tried in order: the Spicy Lyrics API, then Spotify's own lyrics, then [LRCLIB](https://lrclib.net). LRCLIB starts two and a half seconds into a song that still has no lyrics, so a slow source never leaves you without. Lyrics you've heard before load instantly from a local cache, and lyrics you pick by hand are pinned to the song.
 - ⏱️ **Timing offsets.** A global delay and a per-song offset (up to 5 seconds either way) for songs whose lyrics run early or late.
@@ -109,7 +110,7 @@ Notes for earlier versions are on the [Releases page](https://github.com/KurepaB
 
 </div>
 
-You need 64-bit Windows 10 or 11, the **desktop Discord app** (not Discord in a browser), and the **regular desktop Spotify** from [spotify.com](https://www.spotify.com/download/windows/). The Microsoft Store version of Spotify can't be modified by Spicetify, so lyrics won't work with it. Open Spotify once and log in before you start. (Only using YouTube Music? Then you need [Pear Desktop](#youtube-music) instead of Spotify.) The window itself uses the Microsoft Edge WebView2 Runtime, which Windows 11 and up-to-date Windows 10 already have.
+You need 64-bit Windows 10 or 11, the **desktop Discord app** (not Discord in a browser), and the **regular desktop Spotify** from [spotify.com](https://www.spotify.com/download/windows/). The Microsoft Store version of Spotify can't be modified by Spicetify, so lyrics won't work with it. Open Spotify once and log in before you start. (Only using YouTube Music? Then you need [one of its two apps](#youtube-music) instead of Spotify.) The window itself uses the Microsoft Edge WebView2 Runtime, which Windows 11 and up-to-date Windows 10 already have.
 
 The installer is for you alone and asks for no administrator rights.
 
@@ -140,18 +141,25 @@ Linux support is new and still in beta. There is no installer or package yet: bu
 
 ### YouTube Music
 
-YouTube Music has no official desktop app, so Statusify works with **[Pear Desktop](https://github.com/pear-devs/pear-desktop)**, a free, open-source and unofficial one. You need it installed; YouTube Music in a browser doesn't work, and neither do other YouTube Music apps yet, such as YouTube Music Desktop App (`ytmdesktop`).
+YouTube Music has no official desktop app, so Statusify works with two free, open-source and unofficial ones: **[Pear Desktop](https://github.com/pear-devs/pear-desktop)** (the easier one to set up) and **[YouTube Music Desktop App](https://github.com/ytmdesktop/ytmdesktop)** (`ytmdesktop`). You need one of them installed; YouTube Music in a browser doesn't work.
 
-1. Do step 1 of [First run](#first-run) (the Discord application). You can skip Spotify's step 2 if you only use YouTube Music.
-2. Install Pear Desktop from its [download page](https://github.com/pear-devs/pear-desktop/releases/latest) and open it.
-3. In Pear Desktop, turn on **Plugins → API Server**.
-4. In Statusify, turn on **Settings → YouTube Music → Use YouTube Music**. (Picking **YouTube Music** on the first start does this for you, and **Set up…** in the same place shows these steps and ticks them off.)
-5. Pear Desktop asks whether Statusify may connect. Press **Allow**, then play a song.
+Do step 1 of [First run](#first-run) (the Discord application); you can skip Spotify's step 2 if you only use YouTube Music. Then pick **YouTube Music** on the first start, or press **Settings → YouTube Music → Set up…** any time. Statusify shows these steps and ticks them off:
+
+**With Pear Desktop**
+1. Install it from its [download page](https://github.com/pear-devs/pear-desktop/releases/latest) and open it.
+2. In its menu, turn on **Plugins → API Server**.
+3. It asks whether Statusify may connect. Press **Allow**, then play a song.
+
+**With YouTube Music Desktop App**
+1. Install it from its [download page](https://github.com/ytmdesktop/ytmdesktop/releases/latest) and open it.
+2. In its **Settings → Integrations**, turn on **Companion server**, then **Enable companion authorization** right under it.
+3. Within a few seconds it asks about Statusify and shows a code, the same one as in Statusify's guide. Press **Allow** (you have 30 seconds), then play a song.
 
 Good to know:
-- With Spotify and Pear Desktop both open, your status follows the one that started playing last.
+- With Spotify and YouTube Music both open, your status follows the one that started playing last.
 - Lyrics come from LRCLIB only. A music video that is longer or shorter than the song often has none; the song version usually does.
 - During an ad nothing is shown; the status comes back with the song.
+- YouTube Music Desktop App's Companion server can be reached by other devices on your network too, but only a program you allowed gets anything from it.
 - By default Pear Desktop's API Server can be reached by other devices on your network, though each has to be allowed first. To keep it on your PC, set **Plugins → API Server → Hostname** to `127.0.0.1`. Leave the port at `26538`.
 
 ### After a Spotify update
@@ -219,7 +227,7 @@ The Microsoft WebView2 engine keeps its own browser cache separately, under `%LO
 - You have the Microsoft Store version of Spotify, which Spicetify can't patch. Replace it with the one from spotify.com.
 - To see whether the bridge is alive, open Spotify's DevTools (`Ctrl+Shift+I`; run `spicetify enable-devtools` and apply if it doesn't open) and look for `[LyricsBridge] Connected.` in the Console tab.
 
-**YouTube Music isn't found.** **Settings → YouTube Music → Connection** says what's missing. *Not found*: open Pear Desktop and turn on **Plugins → API Server**. *Waiting for you*: press **Allow** in Pear Desktop. *Not allowed*: turn **Use YouTube Music** off and on, and you're asked again.
+**YouTube Music isn't found.** **Settings → YouTube Music → Connection** says what's missing. *Not found*: open your app and turn on **Plugins → API Server** (Pear Desktop) or **Settings → Integrations → Companion server** (YouTube Music Desktop App); there, also turn on **Enable companion authorization**. *Waiting for you*: press **Allow** in the app. *Not allowed*: turn **Use YouTube Music** off and on, and you're asked again.
 
 **"Port 8765 is in use".** Another program has the bridge's port, most likely the old Python Statusify or a second copy of this one. Quit it from its tray icon. Statusify never takes the port by force.
 
@@ -262,7 +270,7 @@ Everything Statusify records stays on your PC: your history, your lyrics cache, 
 | What | Where | What is sent | When |
 | --- | --- | --- | --- |
 | Lyrics fallback | `lrclib.net` (LRCLIB) | The artist and the title, as a search; or the text you type into **Wrong lyrics? Search…** | A song has no lyrics from the other sources (switchable under **Settings → Lyrics**), and when you search by hand |
-| Cover art | An image address on Spotify's CDN (`i.scdn.co`), as the bridge reports it, or on Google's for YouTube Music, as Pear Desktop reports it | A plain download of the image | For each new song, for the window's colours; the queue, History and Stats lists and the Wrapped image load covers the same way. Saved in `.artcache` |
+| Cover art | An image address on Spotify's CDN (`i.scdn.co`), as the bridge reports it, on Google's for YouTube Music, as its app reports it, or the link you gave under **Your own picture** | A plain download of the image | For each new song, for the window's colours; the queue, History and Stats lists and the Wrapped image load covers the same way. Saved in `.artcache` |
 | Update check | `api.github.com`, this repository's public releases list | A plain request that names Statusify and its version (no account, no ID) | In the background, at most every few hours while Statusify runs, and when you press **Check now** under **Settings → Updates** |
 | Translation | `translate.googleapis.com` (Google Translate's web endpoint) | The lyric lines of the current song | Only if **Under each line** is on: every line for Translated or Both, and for Romanised only the lines it can't romanise offline (anything but Hangul, Cyrillic and Greek). Results are cached in `translations.db` |
 | Installing an update | This repository's release on `github.com` | A plain download of the installer and `SHA256SUMS.txt`; the installer is only run if its checksum matches | Only when you choose to install an update |

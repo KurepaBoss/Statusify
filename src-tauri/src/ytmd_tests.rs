@@ -59,6 +59,22 @@ fn a_seek_is_followed_at_once_and_steady_playing_is_quiet() {
 }
 
 #[test]
+fn our_own_seek_shows_at_once_and_late_reports_do_not_undo_it() {
+    let t0 = Instant::now();
+    let mut s = State::new(t0);
+    s.on_state(&st("a", 1, 10.0, false), t0);
+    assert_eq!(s.seek(15.0, t0 + ms(100))[0]["position_ms"], 15000);
+    assert_eq!(s.seek(20.0, t0 + ms(200))[0]["position_ms"], 20000);
+    assert!(s.on_state(&st("a", 1, 10.3, false), t0 + ms(300)).is_empty(), "not there yet");
+    s.on_state(&st("a", 1, 20.05, false), t0 + ms(700));
+    assert_eq!(s.t.position(t0 + ms(700)) as i64, 20050);
+    // A seek that never happened is given up.
+    s.seek(90.0, t0 + ms(1000));
+    s.on_state(&st("a", 1, 22.35, false), t0 + ms(3000));
+    assert_eq!(s.t.position(t0 + ms(3000)) as i64, 22350);
+}
+
+#[test]
 fn an_ad_pauses_the_song_and_its_time_is_not_the_songs() {
     let t0 = Instant::now();
     let mut s = State::new(t0);
