@@ -133,6 +133,11 @@ impl Outbox {
         !self.slots.lock().unwrap().v.is_empty()
     }
 
+    /// Is Spotify itself connected? (`bridge_connected` counts every player.)
+    fn has_spotify(&self) -> bool {
+        self.slots.lock().unwrap().v.iter().any(|s| s.source == Source::Spotify)
+    }
+
     /// Add connection `id`, the newest of its player; how many that player
     /// has now.
     fn install(&self, id: u64, tx: mpsc::UnboundedSender<Value>, source: Source) -> usize {
@@ -243,7 +248,16 @@ impl Lease {
         let n = outbox.install(id, tx, source);
         let lease = Lease { outbox: outbox.clone(), engine: engine.clone(), id };
         engine.update(|s| s.bridge_connected = true);
+        lease.publish();
         (lease, n)
+    }
+
+    /// Tell the Settings page whether Spotify is among the players. Read
+    /// while the engine is locked, so the last one to look is right.
+    fn publish(&self) {
+        self.engine.update(|s| {
+            s.extras.insert("spotify_bridge".into(), self.outbox.has_spotify().into());
+        });
     }
 
     /// Hand a message to the engine, if this connection is the one followed.
@@ -268,6 +282,7 @@ impl Drop for Lease {
                     self.engine.update(|s| s.bridge_connected = true);
                 }
             }
+            self.publish();
         }));
     }
 }
@@ -398,6 +413,24 @@ mod tests {
             }
         }
         seen
+    }
+
+    #[tokio::test]
+    async fn settings_can_tell_spotify_from_another_player() {
+        let e = Engine::new(None, |_| {});
+        let out = Outbox::default();
+        let spotify = || e.snapshot().extras.get("spotify_bridge").and_then(|v| v.as_bool());
+        let tx = || mpsc::unbounded_channel().0;
+        let (yt, _) = Lease::take(&out, &e, 1, tx(), Source::YtMusic);
+        assert!(e.snapshot().bridge_connected);
+        assert_eq!(spotify(), Some(false));
+        let (sp, _) = Lease::take(&out, &e, 2, tx(), Source::Spotify);
+        assert_eq!(spotify(), Some(true));
+        drop(sp);
+        assert_eq!(spotify(), Some(false));
+        assert!(e.snapshot().bridge_connected, "YouTube Music is still there");
+        drop(yt);
+        assert!(!e.snapshot().bridge_connected);
     }
 
     #[tokio::test]

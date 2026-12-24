@@ -30,7 +30,7 @@ test("selectLine: plain lyrics interpolate across the track", () => {
 });
 
 test("miniLyric: waiting, placeholders become a note", () => {
-  assert.equal(miniLyric("", "none", [], [], 0, 0), "Waiting for Spotify…");
+  assert.equal(miniLyric("", "none", [], [], 0, 0), "Waiting for music…");
   assert.equal(miniLyric("T", "none", [], [], 0, 0), "♪");
   assert.equal(miniLyric("T", "synced", S, [], 500, 20000), "♪");
   assert.equal(miniLyric("T", "synced", S, [], 1500, 20000), "one");
@@ -150,7 +150,7 @@ test("miniLyric: without lyrics it shows what the RPC loop published", () => {
   assert.equal(none({ instrumental: true, instrumentalText: "~ solo ~" }), "~ solo ~");
   assert.equal(none({ instrumental: true, instrumentalText: "" }), "♪");
   assert.equal(none({ paused: true, instrumental: true, instrumentalText: "x" }), "Paused");
-  assert.equal(miniLyric("", "none", [], [], 0, 0, { paused: true }), "Waiting for Spotify…");
+  assert.equal(miniLyric("", "none", [], [], 0, 0, { paused: true }), "Waiting for music…");
   // With lyrics the current line wins, paused or not.
   assert.equal(miniLyric("T", "synced", S, [], 6000, 20000, { paused: true }), "two");
 });
