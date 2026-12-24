@@ -1,5 +1,6 @@
 mod app_icon;
 mod bridge;
+mod censor;
 mod cli;
 #[cfg(target_os = "linux")]
 mod clipboard;

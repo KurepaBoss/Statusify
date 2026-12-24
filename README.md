@@ -1,9 +1,9 @@
 <div align="center">
   <img src="docs/logo.png" width="128" alt="The Statusify logo" />
-  <h1>Statusify v3.3.0</h1>
+  <h1>Statusify v3.4.0</h1>
   <p><strong>Synced Spotify and YouTube Music lyrics on your Discord status. Free and open source, for Windows and Linux.</strong></p>
 
-  ![Statusify v3.3.0](https://img.shields.io/badge/Statusify-v3.3.0-brightgreen?style=for-the-badge)
+  ![Statusify v3.4.0](https://img.shields.io/badge/Statusify-v3.4.0-brightgreen?style=for-the-badge)
   ![Platform: Windows 10/11](https://img.shields.io/badge/Platform-Windows%2010%2F11-0078d6?style=for-the-badge)
   ![Platform: Linux](https://img.shields.io/badge/Platform-Linux-fcc624?style=for-the-badge&logo=linux&logoColor=black)
   ![License: MIT](https://img.shields.io/badge/License-MIT-yellow?style=for-the-badge)
@@ -31,27 +31,9 @@ Version 3 is a rewrite in Rust and [Tauri](https://tauri.app). It replaces the P
 
 ---
 
-## 🆕 What's New in v3.3.0
+## 🆕 What's New in v3.4.0
 
-**Linux has real downloads.** Every release now carries an AppImage, a `.deb` and an `.rpm` beside the Windows installer. The AppImage updates itself from Settings; a package is updated by installing the new one. It has been tested on Arch Linux with Hyprland; reports from other desktops, KDE Plasma and GNOME above all, are welcome in [Issues](https://github.com/KurepaBoss/Statusify/issues). The [Linux guide](https://github.com/KurepaBoss/Statusify/blob/main/docs/linux.md) has the details.
-
-**Fixed on Linux:** turning on the lyrics overlay no longer crashes Statusify on every start, and *Set up…* opens the terminal you have (Konsole, GNOME Terminal and others) instead of needing kitty.
-
-**Lyrics stay with the song.** When the PC froze for a moment, or slept, the sound carried on where it stopped but Spotify's own clock ran on, so the lyrics stayed ahead until the next seek or pause. Statusify now notices and puts it right within about a second. This is part of the bridge inside Spotify: after updating, press **Settings → Spotify lyrics → Set up…** once to get it.
-
-**Long lyrics on two lines.** Discord can end a long lyric in "…". The rest of it now goes on the line below, where the album name is. Turn it off under **Settings → Discord → Long lyrics on two lines**.
-
-**Works without Spicetify (Linux).** While the Spicetify bridge is not connected, Statusify reads the song, position and play state from the player itself over MPRIS and gets lyrics from its cache and LRCLIB, so a Spotify update that breaks Spicetify no longer takes your status down. Play, pause, skip, seek, shuffle, repeat and volume go to the player. Spotify's own lyrics, the queue and the like button still need the bridge, which takes over again the moment it connects. Under **Settings → Spotify lyrics → Without Spicetify** you can also let it follow any music player, or turn it off. Browsers are never read.
-
-**Wayland, done properly.** On compositors with the layer-shell protocol (Hyprland, where this was tested, and by the same protocol Sway and other wlroots compositors, KDE Plasma and COSMIC) the mini player and the lyrics overlay are layer surfaces: they stay above other windows, fullscreen ones included, go where you put them, let clicks through when locked, and need no window rules. On GNOME, which has no layer-shell, and in X11 sessions Statusify runs as an X11 app as before. No Wayland application can grab a global key, so every hotkey is also a command to bind in your compositor: `statusify --toggle-status`, `--next`, `--previous`, `--play-pause`, `--skip-instrumental`, `--toggle-overlay`, `--toggle-overlay-lock`, `--toggle-mini`, `--show` (see `statusify --help`).
-
-**Status text is yours to lay out.** **Settings → Discord → Status text** has ready-made layouts (a note before the lyric, the lyric in quotes, the artist first, the lyric on the first line) and two fields to write your own with `{title}`, `{artist}`, `{album}` and `{lyric}`, with a preview of the result. The lyric is shortened to fit Discord's 128 characters, not the rest of your layout.
-
-**Your status goes away when you stop.** Pause or stop the music and your Discord status is gone a second and a half later. Before, the clear had to wait its turn under Discord's limit of five updates every 20 seconds, so stopping during a busy verse could leave the last lyric up for 15 seconds. Statusify now clears it by closing its connection to Discord and reconnecting at once, which Discord acts on right away and doesn't count against the limit. A pause shorter than a second and a half still changes nothing.
-
-**The Delay stepper reads the way it works.** **+** now shows the lyrics *later* and **−** *earlier*, as a delay should (it used to be the other way round). Delays and per-song offsets you've already saved are flipped once when you update, so every song keeps the timing you gave it.
-
-**Fixed:** Statusify no longer quits when Discord closes or restarts, and an old lyric no longer comes back after you play and stop a song quickly.
+**Hide swear words.** Turn on **Settings → Discord → Hide swear words** and your status shows `f***` instead of the word, in lyrics, song titles, artists and albums. It's off unless you turn it on, it changes only what Discord gets (the lyrics in Statusify stay as they are), and it knows English words only. To keep a whole song or artist off Discord, use the blacklist.
 
 Notes for earlier versions are on the [Releases page](https://github.com/KurepaBoss/Statusify/releases).
 
@@ -68,6 +50,7 @@ Notes for earlier versions are on the [Releases page](https://github.com/KurepaB
 - 📚 **Three lyric sources**, tried in order: the Spicy Lyrics API, then Spotify's own lyrics, then [LRCLIB](https://lrclib.net). LRCLIB starts two and a half seconds into a song that still has no lyrics, so a slow source never leaves you without. Lyrics you've heard before load instantly from a local cache, and lyrics you pick by hand are pinned to the song.
 - ⏱️ **Timing offsets.** A global delay and a per-song offset (up to 5 seconds either way) for songs whose lyrics run early or late: **+** shows them later, **−** earlier.
 - 🚫 **Blacklist.** Songs whose artist or title contains one of your terms never reach Discord.
+- 🤐 **Hide swear words.** An optional switch that stars out English swear words in everything your status shows.
 - ✏️ **Status templates.** Choose what the two lines of your status say, from ready-made layouts or your own with `{title}`, `{artist}`, `{album}` and `{lyric}`.
 - 🎭 **App profiles.** Save several Discord Application IDs and switch between them without a restart.
 

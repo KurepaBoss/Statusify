@@ -1383,3 +1383,20 @@ fn a_long_lyric_goes_on_where_the_album_is() {
     let short = activity(&input(&lines[1..]), &Settings::default(), 0);
     assert_eq!(short["assets"]["large_text"], "Album");
 }
+
+#[test]
+fn swear_words_are_hidden_everywhere_on_the_status_only_when_asked() {
+    let lines = vec!["The fucking rain is on the window".to_string(), "And this shit is cold".to_string()];
+    let input = ActivityInput { title: "Fuck It", artist: "The Bitches", album: "Good Shit", art: "", uri: "spotify:track:abc", lines: &lines, timing: None };
+    assert_eq!(activity(&input, &Settings::default(), 0)["details"], "Fuck It — The Bitches", "off by default");
+    let on = Settings { censor_swears: true, ..Default::default() };
+    let a = activity(&input, &on, 0);
+    assert_eq!(a["details"], "F*** It — The B******");
+    assert_eq!((a["state"].as_str(), a["assets"]["large_text"].as_str()), (Some("The f****** rain is on the window"), Some("And this s*** is cold")));
+    assert_eq!(a["details_url"], "https://open.spotify.com/track/abc", "the link still works");
+    // The album as hover text, and a layout of the user's own.
+    let short = vec!["shit".to_string()];
+    let own = Settings { state_template: "♪ {lyric} · {album}".into(), ..on };
+    let a = activity(&ActivityInput { lines: &short, ..input }, &own, 0);
+    assert_eq!((a["state"].as_str(), a["assets"]["large_text"].as_str()), (Some("♪ s*** · Good S***"), Some("Good S***")));
+}
