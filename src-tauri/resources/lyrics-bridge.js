@@ -93,6 +93,43 @@
         finally { if (askedAt === start) askedAt = 0; }
     }
 
+    // After a freeze (a very busy PC, sleep) the sound goes on where it
+    // stopped, but Spotify's clock has run on, and on Linux nothing passive
+    // tells: getPositionState and MPRIS are both ahead until the next seek or
+    // pause. A seek by nothing makes the player report again; it costs a gap of
+    // about 10 ms, so it is done once per freeze and never as a routine.
+    // A worker keeps the time: a page's own timers are also held back when the
+    // window is hidden or busy, which is not a freeze.
+    const FREEZE_MS = 700;
+    const RESYNC_AFTER_MS = 1000;   // let the sound come back first
+    const RESYNC_EVERY_MS = 10000;
+    let resyncTimer = null;
+    let resyncedAt = 0;
+
+    function onFreeze() {
+        if (resyncTimer) return;
+        const wait = Math.max(RESYNC_AFTER_MS, resyncedAt + RESYNC_EVERY_MS - Date.now());
+        resyncTimer = setTimeout(async () => {
+            resyncTimer = null;
+            const api = Spicetify.Platform?.PlayerAPI;
+            if (typeof api?.seekBy !== "function" || !Spicetify.Player.isPlaying()
+                || Spicetify.Platform?.PlaybackAPI?._isLocal === false) return;
+            resyncedAt = Date.now();
+            try {
+                await api.seekBy(0);
+                console.log("[LyricsBridge] Resynced after a freeze.");
+            } catch (e) { /* an ad, or nothing to seek in */ }
+        }, wait);
+    }
+
+    function watchForFreezes() {
+        try {
+            const src = `let last = Date.now(); setInterval(() => { const now = Date.now(); if (now - last > ${FREEZE_MS}) postMessage(now - last); last = now; }, 250);`;
+            const w = new Worker(URL.createObjectURL(new Blob([src], { type: "text/javascript" })));
+            w.onmessage = onFreeze;
+        } catch (e) { /* no worker: a seek or a pause still puts it right */ }
+    }
+
     function connect() {
         if (ws?.readyState === WebSocket.OPEN) return;
         ws = new WebSocket("ws://127.0.0.1:8765");
@@ -975,6 +1012,7 @@
     }
 
     setInterval(tick, 500);
+    watchForFreezes();
     Spicetify.Player.addEventListener("songchange", () => {
         lastTrackUri = ""; currentLyrics = null;
         abandonStaleFetches(Spicetify.Player.data?.item?.uri);

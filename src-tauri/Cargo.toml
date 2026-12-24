@@ -1,6 +1,6 @@
 [package]
 name = "statusify-rs"
-version = "3.2.0"
+version = "3.3.0"
 description = "Statusify — Spotify lyrics on your Discord profile"
 authors = ["KurepaBoss"]
 edition = "2021"

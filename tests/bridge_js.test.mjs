@@ -27,7 +27,7 @@ const spicy500 = async () => ({ status: 500, json: async () => ({}) });
 /** Start the bridge (it waits 1 s on fake time first) with the given stubs. */
 async function boot(t, { cosmos = quickLyrics, fetchStub = spicy500, token = "tok" } = {}) {
   const saved = {};
-  for (const k of ["WebSocket", "Spicetify", "fetch", "console"]) saved[k] = Object.getOwnPropertyDescriptor(globalThis, k);
+  for (const k of ["WebSocket", "Spicetify", "fetch", "console", "Worker"]) saved[k] = Object.getOwnPropertyDescriptor(globalThis, k);
   const savedTimeout = AbortSignal.timeout;
   const log = console.log;
   mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"], now: 1_000_000 });
@@ -101,6 +101,11 @@ async function boot(t, { cosmos = quickLyrics, fetchStub = spicy500, token = "to
   };
   console.log = console.warn = console.info = () => {};
   globalThis.WebSocket = FakeWS;
+  globalThis.Worker = class {
+    constructor() {
+      b.worker = this;
+    }
+  };
   globalThis.fetch = fetchStub;
   globalThis.Spicetify = {
     Player: b.player,
@@ -451,4 +456,35 @@ test("a player that never answers does not stop the reports", async (t) => {
   await b.toPoll(8000);
   assert.ok(b.asked >= 2 && b.asked <= 4, `${b.asked} questions`);
   assert.equal(b.of("position").at(-1).position_ms, b.player.getProgress());
+});
+
+test("after a freeze the player is made to report again, once, and only while it plays here", async (t) => {
+  const b = await ready(t);
+  let seeks = [];
+  Spicetify.Platform.PlayerAPI.seekBy = async (ms) => void seeks.push(ms);
+  await b.advance(20_000);
+  assert.deepEqual(seeks, [], "never without a freeze");
+  b.worker.onmessage({ data: 1500 });
+  b.worker.onmessage({ data: 900 });
+  await b.advance(900);
+  assert.deepEqual(seeks, [], "the sound gets time to come back");
+  await b.advance(200);
+  assert.deepEqual(seeks, [0]);
+  // A PC that keeps freezing: at most one every 10 s.
+  for (let i = 0; i < 6; i++) {
+    b.worker.onmessage({ data: 800 });
+    await b.advance(1500);
+  }
+  assert.equal(seeks.length, 1);
+  await b.advance(2000);
+  assert.equal(seeks.length, 2);
+
+  b.playing = false;
+  b.worker.onmessage({ data: 60_000 });
+  await b.advance(12_000);
+  b.playing = true;
+  Spicetify.Platform.PlaybackAPI = { _isLocal: false };
+  b.worker.onmessage({ data: 60_000 });
+  await b.advance(12_000);
+  assert.equal(seeks.length, 2, "not while paused, not for another device");
 });
