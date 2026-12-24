@@ -79,6 +79,7 @@ pub static DEFS: &[Def] = &[
     d("preferences", "status_shows_song", Kind::Bool, "true"),
     d("preferences", "link_track", Kind::Bool, "true"),
     d("preferences", "listen_button", Kind::Bool, "true"),
+    d("preferences", "custom_image", Kind::Text, ""),
     d("preferences", "instrumental_text", Kind::Text, INSTRUMENTAL_DEFAULT),
     // History and privacy
     d("preferences", "save_history", Kind::Bool, "true"),
@@ -91,6 +92,20 @@ pub fn def(key: &str) -> Option<&'static Def> {
 
 fn is_hex_colour(t: &str) -> bool {
     t.len() == 7 && t.starts_with('#') && t[1..].chars().all(|c| c.is_ascii_hexdigit())
+}
+
+/// A picture Discord can load: a web link, or the name of one uploaded to the
+/// Discord application. Discord drops the whole status over anything else.
+fn custom_image(t: &str) -> Result<String, String> {
+    let link = t.starts_with("https://") || t.starts_with("http://");
+    if t.len() > 256 {
+        return Err("That link is too long for Discord (256 characters at most).".into());
+    }
+    let name = t.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+    if t.is_empty() || (link && t.len() > 10 && !t.contains(char::is_whitespace)) || (!link && name) {
+        return Ok(t.to_string());
+    }
+    Err("Use a link that starts with https://. Discord can't load a file from your PC.".into())
 }
 
 /// Check `value` against the setting's type and return the string to store.
@@ -124,6 +139,9 @@ pub fn normalize(def: &Def, value: &Value) -> Result<String, String> {
             let t = text.trim().to_string();
             if def.key == "translate_to" && !t.is_empty() && !LANGUAGES.iter().any(|(c, _)| *c == t) {
                 return Err(format!("translate_to: unknown language '{t}'"));
+            }
+            if def.key == "custom_image" {
+                return custom_image(&t);
             }
             if def.key == "lyric_font" {
                 return Ok(validate_font(&t, &fonts_cached()));
@@ -406,6 +424,17 @@ mod tests {
 
     fn n(key: &str, v: Value) -> Result<String, String> {
         normalize(def(key).unwrap(), &v)
+    }
+
+    #[test]
+    fn a_picture_must_be_something_discord_can_load() {
+        for ok in ["", "https://i.imgur.com/abc.png", "http://x.org/a.gif?w=2", "my_logo"] {
+            assert_eq!(custom_image(ok).as_deref(), Ok(ok));
+        }
+        for bad in [r"C:\Users\me\cat.png", "/home/me/cat.png", "https://", "https://a b.png", "cat.png"] {
+            assert!(custom_image(bad).is_err(), "{bad}");
+        }
+        assert!(custom_image(&format!("https://x.org/{}", "a".repeat(260))).is_err());
     }
 
     #[test]

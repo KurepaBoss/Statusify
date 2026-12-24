@@ -659,6 +659,30 @@ function build(): HTMLElement {
     void refreshShell();
   };
   const appIdBtn = reg(btn("Add…", () => appIdDialog(false)), (b) => (b.textContent = shell.app_id_set ? "Change…" : "Add…"));
+  // Your own picture: load it here too, so a link that isn't one shows at once.
+  let pictureNote = "";
+  let pictureUrl = "";
+  const picture = h("img", "set-picture");
+  picture.alt = "";
+  picture.addEventListener("load", () => {
+    pictureNote = /(cdn|media)\.discordapp\.(com|net)\/(ephemeral-)?attachments\//.test(pictureUrl) ? "Links to pictures sent in Discord chats stop working after a day. Use another site." : "";
+    picture.hidden = false;
+    syncAll();
+  });
+  picture.addEventListener("error", () => {
+    pictureNote = "Couldn't load a picture from that link. It has to lead to the picture itself, not to a page with it.";
+    syncAll();
+  });
+  reg(picture, (el) => {
+    const url = String(P().custom_image ?? "");
+    if (url === pictureUrl) return;
+    pictureUrl = url;
+    pictureNote = "";
+    el.hidden = true;
+    if (/^https?:/.test(url)) el.src = url;
+    else el.removeAttribute("src");
+  });
+  picture.hidden = true;
   const discord = card([
     {
       title: "Application ID",
@@ -677,6 +701,12 @@ function build(): HTMLElement {
     { title: "Song in the member list", desc: "Show the song under your name instead of the app name.", ctl: prefSwitch("status_shows_song") },
     { title: "Link the song to Spotify", desc: "Clicking the title opens the track.", ctl: prefSwitch("link_track") },
     { title: "Show 'Listen on Spotify' button", desc: "Friends can open the track from your profile. Discord hides it from you.", ctl: prefSwitch("listen_button") },
+    {
+      title: "Your own picture",
+      desc: "Shown on Discord instead of the album cover, for every song. Paste a link to a picture; leave it empty for the covers.",
+      note: () => pictureNote,
+      ctl: group(picture, field(() => String(P().custom_image ?? ""), (v) => setPref("custom_image", v), "wide", "https://…")),
+    },
     { title: "Instrumental text", desc: "Shown on Discord between sung lines.", ctl: field(() => String(P().instrumental_text ?? ""), (v) => setPref("instrumental_text", v), "wide") },
     { title: "App profiles", desc: "Save several Discord App IDs and switch between them." },
     { full: list },
@@ -762,29 +792,31 @@ function build(): HTMLElement {
 
   // ── YouTube Music ──
   const YT_STATUS: Record<string, string> = {
-    connected: "Connected", waiting: "Waiting for you", denied: "Not allowed", searching: "Not found",
+    connected: "Connected", waiting: "Waiting for you", denied: "Not allowed", locked: "Waiting for you", searching: "Not found",
   };
-  const YT_HINT: Record<string, string> = {
-    connected: "Statusify is connected to Pear Desktop. Whichever player started last is the one on your status.",
-    waiting: "Pear Desktop is asking whether Statusify may connect. Press Allow there.",
-    denied: "Pear Desktop said no. Turn this off and on again to be asked once more.",
-    searching: "Open Pear Desktop and turn on Plugins → API Server there.",
+  const ytApp = () => (snap?.extras?.ytmusic?.app === "ytmdesktop" ? "YouTube Music Desktop App" : "Pear Desktop");
+  const YT_HINT: Record<string, () => string> = {
+    connected: () => `Statusify is connected to ${ytApp()}. Whichever player started last is the one on your status.`,
+    waiting: () => `${ytApp()} is asking whether Statusify may connect. Press Allow there.`,
+    denied: () => `${ytApp()} didn't allow it. Turn this off and on again to be asked once more.`,
+    locked: () => "YouTube Music Desktop App is open. Turn on Enable companion authorization there, under Settings → Integrations.",
+    searching: () => "Press Set up to see the steps for your app.",
   };
   const yt = () => String(snap?.extras?.ytmusic?.status || "off");
   const ytmusic = card([
     {
       title: "Use YouTube Music",
-      desc: "For the free Pear Desktop app (github.com/pear-devs/pear-desktop), not the browser. Lyrics come from LRCLIB.",
+      desc: "Works with two free apps, Pear Desktop and YouTube Music Desktop App, not with the browser. Lyrics come from LRCLIB.",
       ctl: prefSwitch("ytmusic"),
     },
     {
       title: "Setup guide",
       desc: "Shows the steps and ticks them off as you go. Opening it turns YouTube Music on.",
-      ctl: btn("Set up…", () => guideDialog("ytmusic")),
+      ctl: btn("Set up…", ytAppDialog),
     },
     {
       title: "Connection",
-      desc: () => YT_HINT[yt()] ?? "Turn it on above to connect.",
+      desc: () => YT_HINT[yt()]?.() ?? "Turn it on above to connect.",
       ctl: value(() => YT_STATUS[yt()] ?? "Off", 120, () => yt() === "connected"),
     },
   ]);
@@ -925,23 +957,36 @@ function appIdDialog(firstRun: boolean) {
   ]);
 }
 
+/** A dialog of big buttons, one per choice. */
+function pickDialog(title: string, picks: [name: string, desc: string, run: () => void][], note: string, cancel: string) {
+  const back = dialog(title, [
+    h("div", "set-picks", ...picks.map(([name, desc, run]) => {
+      const b = h("button", "set-pick", h("b", "", name), h("span", "", desc));
+      b.addEventListener("click", () => {
+        back.remove();
+        run();
+      });
+      return b;
+    })),
+    h("p", "set-dialog-text small", note),
+  ], [{ text: cancel, kind: "ghost" }]);
+  back.querySelector<HTMLElement>(".set-pick")?.focus();
+}
+
 /** First start, after the Application ID: which player to connect. */
 function playerDialog() {
-  const pick = (name: string, desc: string, player: Player) => {
-    const b = h("button", "set-pick", h("b", "", name), h("span", "", desc));
-    b.addEventListener("click", () => {
-      back.remove();
-      guideDialog(player);
-    });
-    return b;
-  };
-  const back = dialog("Where do you listen to music?", [
-    h("div", "set-picks",
-      pick("Spotify", "With the Spotify desktop app", "spotify"),
-      pick("YouTube Music", "With the free app Pear Desktop", "ytmusic")),
-    h("p", "set-dialog-text small", "You can use both. The other one is in Settings whenever you want it."),
-  ], [{ text: "Later", kind: "ghost" }]);
-  back.querySelector<HTMLElement>(".set-pick")?.focus();
+  pickDialog("Where do you listen to music?", [
+    ["Spotify", "With the Spotify desktop app", () => guideDialog("spotify")],
+    ["YouTube Music", "With a free desktop app", ytAppDialog],
+  ], "You can use both. The other one is in Settings whenever you want it.", "Later");
+}
+
+/** YouTube Music has no app of its own: which of the two that work. */
+function ytAppDialog() {
+  pickDialog("Which YouTube Music app?", [
+    ["Pear Desktop", "Easiest to set up. Pick this if you have neither", () => guideDialog("pear")],
+    ["YouTube Music Desktop App", "Also called ytmdesktop", () => guideDialog("ytmdesktop")],
+  ], "Both are free and made by the community. YouTube Music in a browser doesn't work.", "Cancel");
 }
 
 /** The steps for one player, ticked off live as they get done. */
@@ -950,6 +995,8 @@ function guideDialog(player: Player) {
   const state = (): GuideState => ({
     spotify: spotifyLive(),
     ytmusic: String(snap?.extras?.ytmusic?.status || "off"),
+    app: String(snap?.extras?.ytmusic?.app || ""),
+    code: String(snap?.extras?.ytmusic?.code || ""),
     uri: snap?.track?.uri ?? "",
     linux: false,
   });
@@ -998,7 +1045,7 @@ function guideDialog(player: Player) {
         },
       }
     : {
-        // Pear Desktop is only asked again after the setting was off for a moment.
+        // An app is only asked again after the setting was off for a moment.
         text: "Ask again",
         kind: "primary",
         run: async () => {
@@ -1012,7 +1059,7 @@ function guideDialog(player: Player) {
           return false;
         },
       };
-  const back = dialog(player === "spotify" ? "Set up Spotify" : "Set up YouTube Music", [list, status, err], [
+  const back = dialog(player === "spotify" ? "Set up Spotify" : player === "pear" ? "Set up Pear Desktop" : "Set up YouTube Music Desktop App", [list, status, err], [
     { text: "Close", kind: "ghost" },
     action,
   ]);
@@ -1028,16 +1075,17 @@ function guideDialog(player: Player) {
     rows.forEach((li, i) => {
       li.classList.toggle("done", steps[i].done);
       li.classList.toggle("next", i === next);
+      li.querySelector("p")!.textContent = steps[i].text;
       li.querySelector(".mark")!.textContent = steps[i].done ? "✓" : String(i + 1);
     });
     status.textContent = guideStatus(player, s, started);
     status.classList.toggle("on", next < 0);
     closeBtn.textContent = next < 0 ? "Done" : "Close";
-    actionBtn.hidden = player === "ytmusic" ? s.ytmusic !== "denied" : next < 0;
+    actionBtn.hidden = player === "spotify" ? next < 0 : !(s.app === player && s.ytmusic === "denied");
   };
   syncs.push(run);
   run();
-  if (player === "ytmusic" && !P().ytmusic) void turnOn();
+  if (player !== "spotify" && !P().ytmusic) void turnOn();
 }
 
 /** True while a key press belongs to a text field (or similar), not to the app. */

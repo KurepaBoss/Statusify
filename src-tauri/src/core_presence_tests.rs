@@ -1190,6 +1190,19 @@ fn stress_run(seed: u64) {
 }
 
 #[test]
+fn a_picture_of_your_own_replaces_every_cover() {
+    let art = |custom: &str, art: &str| {
+        let set = Settings { custom_image: custom.into(), ..Default::default() };
+        let a = ActivityInput { title: "T", artist: "A", album: "", art, uri: "spotify:track:x", lines: &[], timing: None };
+        activity(&a, &set, 0)["assets"]["large_image"].clone()
+    };
+    assert_eq!(art("", "https://cover"), "https://cover");
+    assert_eq!(art("https://mine/x.gif", "https://cover"), "https://mine/x.gif");
+    assert_eq!(art("https://mine/x.gif", ""), "https://mine/x.gif");
+    assert_eq!(art("", ""), "spotify");
+}
+
+#[test]
 fn random_pausing_skipping_seeking_hangups_and_switching_never_break_the_budget_and_end_right() {
     // STATUSIFY_STRESS_SEEDS=5000 for a longer hunt; a failure names its seed.
     let seeds = std::env::var("STATUSIFY_STRESS_SEEDS").ok().and_then(|v| v.parse().ok()).unwrap_or(150u64);
