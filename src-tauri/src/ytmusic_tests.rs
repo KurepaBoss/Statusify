@@ -167,6 +167,29 @@ async fn the_player_that_started_last_is_followed_and_gets_the_commands() {
     assert!(!e.snapshot().bridge_connected);
 }
 
+/// What the app sends in Estonian, through the engine, to the real LRCLIB:
+/// cargo test --lib live_translated -- --ignored
+#[tokio::test]
+#[ignore]
+async fn live_translated_artists_get_their_lyrics() {
+    for (artist, title, secs) in [("Lady Gaga ja Bruno Mars", "Die With A Smile", 252), ("Timbaland", "Apologize (osaleb OneRepublic)", 185)] {
+        let e = Engine::new(None, |_| {});
+        let now = Instant::now();
+        let mut t = Translator::new(now);
+        let song = json!({"type": "VIDEO_CHANGED", "isPlaying": true, "song": {"videoId": "x1", "title": title, "artist": artist, "songDuration": secs}});
+        for m in t.on_message(&song, now).into_iter().chain(t.on_message(&json!({"type": "POSITION_CHANGED", "position": 60}), now)) {
+            e.handle(&m);
+        }
+        for _ in 0..200 {
+            if !e.snapshot().lyrics.is_none() {
+                break;
+            }
+            tokio::time::sleep(ms(100)).await;
+        }
+        assert_eq!(e.snapshot().lyrics.mode, "synced", "{artist}: {title}");
+    }
+}
+
 /// Against a real Pear Desktop with a song playing:
 /// cargo test --lib live_pear -- --ignored --nocapture
 #[tokio::test]

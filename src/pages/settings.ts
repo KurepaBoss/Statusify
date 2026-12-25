@@ -448,7 +448,7 @@ function build(): HTMLElement {
         btn("Reset", needTrack(() => call("core", "set_track_offset", { ms: null })), "ghost"),
       ),
     },
-    { title: "Search LRCLIB as a fallback", desc: "Used only when Spotify has no lyrics for a song.", ctl: prefSwitch("lrclib_fallback") },
+    { title: "Search LRCLIB as a fallback", desc: "Used when Spotify has no lyrics for a song, and for all YouTube Music lyrics.", ctl: prefSwitch("lrclib_fallback") },
     {
       title: "Desktop overlay",
       desc: () => "Shows the current line over other windows and borderless games. Clicks pass through it." + (overlayHotkey() ? ` Toggle with ${overlayHotkey()}.` : ""),

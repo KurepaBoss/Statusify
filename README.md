@@ -1,9 +1,9 @@
 <div align="center">
   <img src="docs/logo.png" width="128" alt="The Statusify logo" />
-  <h1>Statusify v3.5.5</h1>
+  <h1>Statusify v3.5.6</h1>
   <p><strong>Synced Spotify and YouTube Music lyrics on your Discord status. Free and open source, for Windows and Linux.</strong></p>
 
-  ![Statusify v3.5.5](https://img.shields.io/badge/Statusify-v3.5.5-brightgreen?style=for-the-badge)
+  ![Statusify v3.5.6](https://img.shields.io/badge/Statusify-v3.5.6-brightgreen?style=for-the-badge)
   ![Platform: Windows 10/11](https://img.shields.io/badge/Platform-Windows%2010%2F11-0078d6?style=for-the-badge)
   ![Platform: Linux](https://img.shields.io/badge/Platform-Linux-fcc624?style=for-the-badge&logo=linux&logoColor=black)
   ![License: MIT](https://img.shields.io/badge/License-MIT-yellow?style=for-the-badge)
@@ -33,11 +33,11 @@ Version 3 is a rewrite in Rust and [Tauri](https://tauri.app). It replaces the P
 
 ---
 
-## 🆕 What's New in v3.5.5
+## 🆕 What's New in v3.5.6
 
-**Windows: set-up works again after a Spotify update.** When Spotify had updated itself, the set-up window said "All done" but Statusify never connected. It now repairs Spotify properly, and only says it's done when it is.
+**YouTube Music: many more songs have lyrics.** With the app in a language other than English, songs by more than one artist often had none, because YouTube Music translates the "and" and "feat." in their names. Statusify now finds them.
 
-**Is Statusify still waiting for music?** Update, then press **Settings → Spotify lyrics → Set up…** once more. Spotify restarts by itself.
+**Lyrics aren't given up on so quickly.** When the lyrics site is busy, Statusify asks again instead of leaving the song without lyrics.
 
 **Coming from 3.5.1 or older on Windows? Install this one by hand.** There, **Install update** closes Statusify and nothing happens. Quit Statusify (also from the icon next to the clock), then download and run [Statusify-Setup.exe](https://github.com/KurepaBoss/Statusify/releases/latest/download/Statusify-Setup.exe). Your settings and history stay. After that, the button works.
 

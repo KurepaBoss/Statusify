@@ -15,7 +15,8 @@ pub enum Error {
 }
 
 /// One search. Err((retry, message)): network trouble, a 5xx or an
-/// unreadable body are worth another attempt; a 4xx is not.
+/// unreadable body are worth another attempt, and so is 429 (too many requests);
+/// any other 4xx is not.
 async fn search_once(client: &reqwest::Client, base: &str, artist: &str, title: &str) -> Result<serde_json::Value, (bool, String)> {
     let r = client
         .get(base)
@@ -26,7 +27,7 @@ async fn search_once(client: &reqwest::Client, base: &str, artist: &str, title: 
         .map_err(|e| (true, e.to_string()))?;
     let code = r.status();
     if !code.is_success() {
-        return Err((code.is_server_error(), format!("HTTP {code}")));
+        return Err((code.is_server_error() || code == reqwest::StatusCode::TOO_MANY_REQUESTS, format!("HTTP {code}")));
     }
     r.json().await.map_err(|e| (true, format!("bad JSON: {e}")))
 }
@@ -143,6 +144,21 @@ mod tests {
         assert!(matches!(get(&url, "Kings of Leon", "Closer").await, Err(Error::NoMatch)));
     }
 
+    #[tokio::test]
+    async fn too_many_requests_is_tried_again() {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/", l.local_addr().unwrap());
+        tokio::spawn(async move {
+            for n in 0.. {
+                let (mut s, _) = l.accept().await.unwrap();
+                let _ = s.read(&mut [0; 4096]).await;
+                let (code, body) = if n == 0 { ("429 Too Many Requests", "") } else { ("200 OK", r#"[{"artistName":"Queen","duration":252,"syncedLyrics":"[00:01.00]la"}]"#) };
+                let _ = s.write_all(format!("HTTP/1.1 {code}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes()).await;
+            }
+        });
+        assert!(get(&url, "Queen", "Song").await.is_ok());
+    }
+
     /// Asks the real LRCLIB: `cargo test --lib live_songs -- --ignored`.
     #[tokio::test]
     #[ignore]
@@ -156,16 +172,55 @@ mod tests {
         }
     }
 
+    /// Songs as YouTube Music names them, from a file: what the first search alone
+    /// finds, and what `fetch` finds. STATUSIFY_SONGS=songs.json cargo test --lib live_list -- --ignored --nocapture
+    #[tokio::test]
+    #[ignore]
+    async fn live_list() {
+        let songs: Vec<serde_json::Value> = serde_json::from_str(&std::fs::read_to_string(std::env::var("STATUSIFY_SONGS").unwrap()).unwrap()).unwrap();
+        let songs = Arc::new(songs);
+        let next = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let mut jobs = vec![];
+        for _ in 0..2 {
+            let (songs, next) = (songs.clone(), next.clone());
+            jobs.push(tokio::spawn(async move {
+                let c = client();
+                while let Some(s) = songs.get(next.fetch_add(1, std::sync::atomic::Ordering::SeqCst)) {
+                    let (artist, title, ms) = (s["artist"].as_str().unwrap(), s["title"].as_str().unwrap(), s["secs"].as_i64().unwrap() * 1000);
+                    let step = Duration::from_secs(4);
+                    tokio::time::sleep(Duration::from_millis(500)).await; // gently: LRCLIB is a free service
+                    let old = match search(&c, URL, artist, &clean_title(title), step).await {
+                        Ok(r) => pick_lrclib(&r, ms).map_or("none".into(), |l| l.mode),
+                        Err(_) => "failed".to_string(),
+                    };
+                    let new = if old == "synced" { old.clone() } else { match fetch_with_backoff(&c, URL, artist, title, ms, step).await {
+                        Ok(l) => l.mode,
+                        Err(Error::NoMatch) => "none".into(),
+                        Err(_) => "failed".to_string(),
+                    } };
+                    println!("SONG\t{old}\t{new}\t{}\t{}\t{artist}\t{title}\t{}", s["hl"].as_str().unwrap(), s["kind"].as_str().unwrap(), ms / 1000);
+                }
+            }));
+        }
+        for j in jobs {
+            j.await.unwrap();
+        }
+    }
+
     #[test]
     fn names() {
         for (all, first) in [
             ("Lady Gaga ja Bruno Mars", "Lady Gaga"), ("Lady Gaga и Bruno Mars", "Lady Gaga"), ("Kendrick Lamar und SZA", "Kendrick Lamar"),
-            ("ROSÉ & Bruno Mars", "ROSÉ"), ("Tyler, The Creator", "Tyler"), ("Queen", "Queen"), ("a-ha", "a-ha"), ("the pillows", "the pillows"), ("", ""),
+            ("ROSÉ & Bruno Mars", "ROSÉ"), ("Lil Nas X oraz Jack Harlow", "Lil Nas X"), ("정국 (Jung Kook) 및 Jack Harlow", "정국"), ("DECO*27、初音ミク", "DECO*27"), ("Tyler, The Creator", "Tyler"), ("Queen", "Queen"), ("a-ha", "a-ha"), ("the pillows", "the pillows"), ("", ""),
         ] {
             assert_eq!(first_artist(all), first);
         }
         assert_eq!(bare_title("SICKO MODE (Official Video)"), "SICKO MODE");
         assert_eq!(bare_title("Video Killed the Radio Star"), "Video Killed the Radio Star");
-        assert_eq!(bare_title("Sunflower (Spider-Man: Into the Spider-Verse)"), "Sunflower (Spider-Man: Into the Spider-Verse)");
+        assert_eq!(bare_title("Apologize (osaleb OneRepublic)"), "Apologize");
+        assert_eq!(bare_title("Havana (Remix)"), "Havana (Remix)");
+        assert_eq!(bare_title("(Untitled)"), "(Untitled)");
+        assert!(same_artists("Lady Gaga feat. Bruno Mars", "Lady Gaga ja Bruno Mars"));
+        assert!(!same_artists("", "Queen"));
     }
 }
