@@ -600,7 +600,7 @@ function build(): HTMLElement {
     { title: "Close to the tray", desc: "Closing the window keeps Statusify and your Discord status running.", ctl: prefSwitch("close_to_tray") },
     { title: "Start minimised to the tray", ctl: prefSwitch("start_minimized") },
     { title: "Fade the mini player", desc: "It turns see-through when the mouse isn't on it. Switch this off to keep it fully visible.", ctl: prefSwitch("mini_fade") },
-    { title: "Lock the mini player", desc: "It stays where it is and clicks go through it. Unlock it here or in the tray menu.", ctl: prefSwitch("mini_locked") },
+    { title: "Lock the mini player", desc: "It stays where it is. Its buttons still work.", ctl: prefSwitch("mini_locked") },
     { title: "Show the mini player in OBS", desc: "Lets OBS find it in Window Capture. It may also show up in Alt+Tab.", ctl: prefSwitch("mini_capture") },
     {
       title: "Launch at sign-in",

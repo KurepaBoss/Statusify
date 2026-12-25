@@ -83,6 +83,7 @@ pill.addEventListener("pointermove", (e) => {
   const dx = e.screenX - d.x;
   const dy = e.screenY - d.y;
   if (dx * dx + dy * dy < DRAG_PX * DRAG_PX) return; // a click with a shaky hand, not a drag
+  if (snapshot()?.extras?.windows?.mini_locked) return; // Settings: stays where it is; the buttons still work
   d.moved = true;
   if (isLayer()) return layer.begin({ clientX: d.cx, clientY: d.cy });
   // Native drag: smooth, and the backend sees the Moved events and settles it.
@@ -161,11 +162,6 @@ function paint(s: Snapshot) {
   const w = s.extras?.windows ?? {};
   anim = w.animations !== false;
   pill.classList.toggle("stay", w.mini_fade === false); // Settings: don't dim when the pointer is away
-  // Locked, clicks go through, and the page is never told that the pointer left.
-  if (w.mini_locked && pill.classList.contains("hover")) {
-    pill.classList.remove("hover");
-    scheduleAway();
-  }
   const dark = w.dark !== false;
   document.documentElement.classList.toggle("light", !dark);
 

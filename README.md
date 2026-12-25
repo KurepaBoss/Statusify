@@ -1,9 +1,9 @@
 <div align="center">
   <img src="docs/logo.png" width="128" alt="The Statusify logo" />
-  <h1>Statusify v3.5.7</h1>
+  <h1>Statusify v3.5.8</h1>
   <p><strong>Synced Spotify and YouTube Music lyrics on your Discord status. Free and open source, for Windows and Linux.</strong></p>
 
-  ![Statusify v3.5.7](https://img.shields.io/badge/Statusify-v3.5.7-brightgreen?style=for-the-badge)
+  ![Statusify v3.5.8](https://img.shields.io/badge/Statusify-v3.5.8-brightgreen?style=for-the-badge)
   ![Platform: Windows 10/11](https://img.shields.io/badge/Platform-Windows%2010%2F11-0078d6?style=for-the-badge)
   ![Platform: Linux](https://img.shields.io/badge/Platform-Linux-fcc624?style=for-the-badge&logo=linux&logoColor=black)
   ![License: MIT](https://img.shields.io/badge/License-MIT-yellow?style=for-the-badge)
@@ -33,15 +33,11 @@ Version 3 is a rewrite in Rust and [Tauri](https://tauri.app). It replaces the P
 
 ---
 
-## 🆕 What's New in v3.5.7
+## 🆕 What's New in v3.5.8
 
-**Lock the mini player.** It stays where it is and clicks go through it, like the lyrics overlay. Turn it on under **Settings → Window and startup**, or right-click the mini player. To unlock it, use Settings or the tray menu.
+**The buttons work on a locked mini player.** Locked, it still can't be moved, but pause, skip and the right-click menu work now. You can also unlock it from that menu. Clicks on it no longer go through to what is behind it.
 
-**Windows: show the mini player in OBS.** With the new switch in the same place, OBS can find it in Window Capture. If the picture stays black there, set the capture method to *Windows 10 (1903 and up)*.
-
-**Windows: fewer false alarms in the set-up.** It could say it failed, or tell you to install Spotify again, only because GitHub was busy.
-
-**Hide only slurs.** **Settings → Discord → Hide swear words** now has three choices: off, only the words that insult a group of people, or all swear words. If you had it on, it stays on all.
+**Windows: the mini player in OBS.** OBS's *Automatic* capture method should now show the mini player instead of a black picture. Turn on **Settings → Window and startup → Show the mini player in OBS** first. If it still is black, pick *Windows 10 (1903 and up)* in OBS and tell us.
 
 **Coming from 3.5.1 or older on Windows? Install this one by hand.** There, **Install update** closes Statusify and nothing happens. Quit Statusify (also from the icon next to the clock), then download and run [Statusify-Setup.exe](https://github.com/KurepaBoss/Statusify/releases/latest/download/Statusify-Setup.exe). Your settings and history stay. After that, the button works.
 

@@ -72,7 +72,7 @@ struct Prefs {
     overlay_size: i64,
     overlay_opacity: i64,
     mini_fade: bool,
-    /// Clicks go through the mini player and it stays where it is.
+    /// The mini player cannot be dragged. Its buttons and menu still work.
     mini_locked: bool,
     /// OBS can list the mini player (Windows).
     mini_capture: bool,
@@ -312,6 +312,12 @@ fn mini_region(w: &WebviewWindow, pw: i32, ph: i32) {
     }
 }
 
+/// The mini player's window class. OBS's "Automatic" capture method uses
+/// Windows Graphics Capture, the one that is not black for a web page, only for
+/// classes it knows, and any name with "Chrome" in it is one (window-capture.c).
+#[cfg(any(windows, test))]
+const MINI_CLASS: &str = "StatusifyMiniChrome";
+
 /// Clicks pass through the window (the locked overlay) or land on it.
 fn click_through(ctx: &C, w: &WebviewWindow, through: bool) {
     #[cfg(target_os = "linux")]
@@ -428,7 +434,10 @@ fn mini_open(ctx: &C, inner: &I) -> Result<(), String> {
     let mi = monitor(ctx, pos.0 + w / 2, pos.1 + h / 2, false);
     let (x, y) = snap_position(pos.0, pos.1, w, h, mi.work, 0, 0);
 
-    let window = WebviewWindowBuilder::new(&ctx.app, MINI, WebviewUrl::App("mini.html".into()))
+    let builder = WebviewWindowBuilder::new(&ctx.app, MINI, WebviewUrl::App("mini.html".into()));
+    #[cfg(windows)]
+    let builder = builder.window_classname(MINI_CLASS);
+    let window = builder
         .title("Statusify mini player")
         .inner_size(MINI_W, MINI_H)
         .decorations(false)
@@ -457,8 +466,8 @@ fn mini_open(ctx: &C, inner: &I) -> Result<(), String> {
     Ok(())
 }
 
-/// Lock and capture as the settings say. After show(): GTK can only shape the
-/// input of a window on screen. Call with `op` held.
+/// Lock and capture as the settings say. The lock itself is in mini.ts, which
+/// starts no drag while it is on. Call with `op` held.
 fn mini_apply(ctx: &C, inner: &Inner, w: &WebviewWindow) {
     let p = read_prefs(&ctx.config);
     let want = (p.mini_locked, p.mini_capture);
@@ -468,7 +477,6 @@ fn mini_apply(ctx: &C, inner: &Inner, w: &WebviewWindow) {
     }
     if was.map_or(want.0, |x| x.0 != want.0) {
         inner.glide_gen.fetch_add(1, Ordering::SeqCst); // a glide in progress stops here
-        click_through(ctx, w, want.0);
     }
     // Last: tao rewrites the style whenever one of its own flags changes.
     if let Some(h) = hwnd_of(w) {
@@ -555,8 +563,9 @@ fn mini_drag_end(w: &WebviewWindow) {
 fn mini_menu(ctx: &C, inner: &I) -> Result<(), String> {
     let w = win(ctx, MINI).ok_or("mini player is not open")?;
     let app = ctx.app.clone();
+    let locked = read_prefs(&ctx.config).mini_locked;
     #[cfg(target_os = "linux")]
-    let many_screens = layered(inner, 0) && crate::layer::outputs(&ctx.app).len() > 1;
+    let many_screens = !locked && layered(inner, 0) && crate::layer::outputs(&ctx.app).len() > 1;
     #[cfg(not(target_os = "linux"))]
     let many_screens = {
         let _ = inner;
@@ -568,7 +577,7 @@ fn mini_menu(ctx: &C, inner: &I) -> Result<(), String> {
                 let item = |id: &str, label: &str| MenuItem::with_id(&app, format!("{MENU_PREFIX}{id}"), label, true, None::<&str>);
                 let (play, prev, next) = (item("toggle", "Play/Pause")?, item("prev", "Previous")?, item("next", "Next")?);
                 let (open, close) = (item("open", "Open Statusify")?, item("close", "Close mini player")?);
-                let lock = item("lock", "Lock (unlock in the tray menu or Settings)")?;
+                let lock = item("lock", if locked { "Unlock" } else { "Lock in place" })?;
                 let sep = PredefinedMenuItem::separator(&app)?;
                 if many_screens {
                     // A layer surface cannot be dragged off its screen.
@@ -1084,7 +1093,10 @@ impl Feature for Windows {
                     "open" => show_main(&c),
                     "lock" => {
                         let (c, i) = (c.clone(), i.clone());
-                        std::thread::spawn(move || set_mini_locked(&c, &i, true));
+                        std::thread::spawn(move || {
+                            let locked = !read_prefs(&c.config).mini_locked;
+                            set_mini_locked(&c, &i, locked)
+                        });
                     }
                     #[cfg(target_os = "linux")]
                     "screen" => {
@@ -1345,6 +1357,11 @@ mod tests {
             assert_eq!(extras_json(&read_prefs(&c), true, false, None, json!({}), 0)["mini_fade"], want);
             let _ = std::fs::remove_dir_all(d);
         }
+    }
+
+    #[test]
+    fn obs_picks_the_right_capture_method_by_itself() {
+        assert!(MINI_CLASS.contains("Chrome"));
     }
 
     #[test]

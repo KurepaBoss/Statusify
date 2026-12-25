@@ -22,7 +22,7 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("--toggle-overlay", "Turn the desktop lyrics overlay on or off"),
     ("--toggle-overlay-lock", "Lock or unlock the overlay (unlocked, it can be moved)"),
     ("--toggle-mini", "Open or close the mini player"),
-    ("--toggle-mini-lock", "Lock or unlock the mini player (locked, clicks go through it)"),
+    ("--toggle-mini-lock", "Lock or unlock the mini player (locked, it cannot be moved)"),
     ("--quit", "Quit Statusify"),
 ];
 
