@@ -115,11 +115,12 @@ mod imp {
         unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) }
     }
 
-    /// Alt+Tab / Win+Tab skip tool windows; strip WS_EX_APPWINDOW too.
-    pub fn hide_from_switcher(hwnd: isize) {
+    /// Alt+Tab / Win+Tab skip tool windows, and so does OBS's window list;
+    /// strip WS_EX_APPWINDOW too, it would put the window on the taskbar.
+    pub fn set_tool_window(hwnd: isize, on: bool) {
         unsafe {
             let cur = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-            let ex = (cur | WS_EX_TOOLWINDOW) & !WS_EX_APPWINDOW;
+            let ex = (if on { cur | WS_EX_TOOLWINDOW } else { cur & !WS_EX_TOOLWINDOW }) & !WS_EX_APPWINDOW;
             if ex == cur {
                 return;
             }
@@ -179,10 +180,15 @@ pub fn cursor_pos() -> Option<(i32, i32)> {
 /// style whenever one of its own flags changes (show, click-through, ...), so
 /// callers re-apply this after each of those.
 pub fn hide_from_switcher(hwnd: isize) {
+    set_tool_window(hwnd, true);
+}
+
+/// Off: OBS's Window Capture can find the window (it leaves tool windows out).
+pub fn set_tool_window(hwnd: isize, on: bool) {
     #[cfg(windows)]
-    imp::hide_from_switcher(hwnd);
+    imp::set_tool_window(hwnd, on);
     #[cfg(not(windows))]
-    let _ = hwnd;
+    let _ = (hwnd, on);
 }
 
 /// Put the window back above other topmost windows without activating it.
@@ -269,6 +275,11 @@ mod tests {
         let ex = imp::ex_style(h);
         assert_ne!(ex & imp::WS_EX_TOOLWINDOW, 0, "must be a tool window");
         assert_eq!(ex & imp::WS_EX_APPWINDOW, 0, "must not be an app window");
+        set_tool_window(h, false);
+        let ex = imp::ex_style(h);
+        assert_eq!(ex & (imp::WS_EX_TOOLWINDOW | imp::WS_EX_APPWINDOW), 0, "OBS can list it, the taskbar does not");
+        hide_from_switcher(h);
+        assert_ne!(imp::ex_style(h) & imp::WS_EX_TOOLWINDOW, 0, "and back");
         raise_topmost(h);
         assert_ne!(imp::ex_style(h) & imp::WS_EX_TOPMOST, 0);
         round_region(h, 200, 60);

@@ -99,6 +99,7 @@ command is handed to the running Statusify and returns at once.
 | `statusify --skip-instrumental` | Jump to the next lyric line |
 | `statusify --toggle-overlay` | Lyrics overlay on or off |
 | `statusify --toggle-overlay-lock` | Lock or unlock the overlay |
+| `statusify --toggle-mini-lock` | Lock or unlock the mini player |
 | `statusify --toggle-mini` | Mini player open or closed |
 | `statusify --show` | Bring the window to the front |
 | `statusify --quit` | Quit |

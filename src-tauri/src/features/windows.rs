@@ -72,6 +72,10 @@ struct Prefs {
     overlay_size: i64,
     overlay_opacity: i64,
     mini_fade: bool,
+    /// Clicks go through the mini player and it stays where it is.
+    mini_locked: bool,
+    /// OBS can list the mini player (Windows).
+    mini_capture: bool,
     animations: bool,
     dark: bool,
     tint: bool,
@@ -90,6 +94,8 @@ fn read_prefs(c: &Config) -> Prefs {
         overlay_size: c.get_i64("preferences", "overlay_size", DEFAULT_OVERLAY_SIZE).clamp(MIN_OVERLAY_SIZE, MAX_OVERLAY_SIZE),
         overlay_opacity: c.get_i64("preferences", "overlay_opacity", 100).clamp(20, 100),
         mini_fade: c.get_bool("preferences", "mini_fade", true),
+        mini_locked: c.get_bool("preferences", "mini_locked", false),
+        mini_capture: c.get_bool("preferences", "mini_capture", false),
         animations: c.get_bool("preferences", "animations", true),
         dark: c.get_bool("preferences", "dark_mode", true),
         tint: c.get_bool("preferences", "album_tint", true),
@@ -117,6 +123,8 @@ struct Inner {
     /// event loop, a command, and a drag settle at the same time.
     op: Mutex<()>,
     ov: Mutex<Ov>,
+    /// (locked, capture) the live mini player was last set up for.
+    mini_applied: Mutex<Option<(bool, bool)>>,
     open: [AtomicBool; 2],
     /// Millis (since `epoch`) of our own last programmatic move, per window.
     own_move: [AtomicU64; 2],
@@ -366,6 +374,7 @@ fn extras_json(p: &Prefs, mini: bool, overlay: bool, metrics: Option<&OverlayMet
         "overlay_next": p.overlay_next,
         "overlay_opacity": p.overlay_opacity,
         "mini_fade": p.mini_fade,
+        "mini_locked": p.mini_locked,
         "animations": p.animations,
         "dark": p.dark,
         "tint": p.tint,
@@ -440,11 +449,31 @@ fn mini_open(ctx: &C, inner: &I) -> Result<(), String> {
     watch(ctx, inner, &window, 0);
     inner.open[0].store(true, Ordering::SeqCst);
     let _ = window.show();
-    tidy_style(&window);
+    *inner.mini_applied.lock().unwrap() = None;
+    mini_apply(ctx, inner, &window);
     crate::log("Mini player on");
     drop(g);
     push_extras(ctx, inner);
     Ok(())
+}
+
+/// Lock and capture as the settings say. After show(): GTK can only shape the
+/// input of a window on screen. Call with `op` held.
+fn mini_apply(ctx: &C, inner: &Inner, w: &WebviewWindow) {
+    let p = read_prefs(&ctx.config);
+    let want = (p.mini_locked, p.mini_capture);
+    let was = inner.mini_applied.lock().unwrap().replace(want);
+    if was == Some(want) {
+        return;
+    }
+    if was.map_or(want.0, |x| x.0 != want.0) {
+        inner.glide_gen.fetch_add(1, Ordering::SeqCst); // a glide in progress stops here
+        click_through(ctx, w, want.0);
+    }
+    // Last: tao rewrites the style whenever one of its own flags changes.
+    if let Some(h) = hwnd_of(w) {
+        win_mon::set_tool_window(h, !want.1);
+    }
 }
 
 fn mini_save_pos(ctx: &C, inner: &Inner) {
@@ -539,13 +568,14 @@ fn mini_menu(ctx: &C, inner: &I) -> Result<(), String> {
                 let item = |id: &str, label: &str| MenuItem::with_id(&app, format!("{MENU_PREFIX}{id}"), label, true, None::<&str>);
                 let (play, prev, next) = (item("toggle", "Play/Pause")?, item("prev", "Previous")?, item("next", "Next")?);
                 let (open, close) = (item("open", "Open Statusify")?, item("close", "Close mini player")?);
+                let lock = item("lock", "Lock (unlock in the tray menu or Settings)")?;
                 let sep = PredefinedMenuItem::separator(&app)?;
                 if many_screens {
                     // A layer surface cannot be dragged off its screen.
                     let screen = item("screen", "Move to the next screen")?;
-                    return Menu::with_items(&app, &[&play, &prev, &next, &sep, &screen, &open, &close]);
+                    return Menu::with_items(&app, &[&play, &prev, &next, &sep, &screen, &lock, &open, &close]);
                 }
-                Menu::with_items(&app, &[&play, &prev, &next, &sep, &open, &close])
+                Menu::with_items(&app, &[&play, &prev, &next, &sep, &lock, &open, &close])
             };
             match build() {
                 Ok(menu) => {
@@ -920,7 +950,19 @@ fn sync(ctx: &C, inner: &I) {
             drop(g);
         }
     }
+    if inner.open[0].load(Ordering::SeqCst) {
+        let _g = inner.op.lock().unwrap();
+        if let Some(w) = win(ctx, MINI).filter(|_| inner.open[0].load(Ordering::SeqCst)) {
+            mini_apply(ctx, inner, &w);
+        }
+    }
     push_extras(ctx, inner);
+}
+
+fn set_mini_locked(ctx: &C, inner: &I, locked: bool) {
+    ctx.config.set("preferences", "mini_locked", cfg_bool(locked));
+    ctx.engine.config_changed();
+    sync(ctx, inner);
 }
 
 fn cfg_bool(v: bool) -> &'static str {
@@ -1040,6 +1082,10 @@ impl Feature for Windows {
                         }
                     }
                     "open" => show_main(&c),
+                    "lock" => {
+                        let (c, i) = (c.clone(), i.clone());
+                        std::thread::spawn(move || set_mini_locked(&c, &i, true));
+                    }
                     #[cfg(target_os = "linux")]
                     "screen" => {
                         let (c, i) = (c.clone(), i.clone());
@@ -1177,6 +1223,11 @@ impl Feature for Windows {
                 next_output(ctx, inner, window_index(&args)?)?;
                 ok
             }
+            "toggle_mini_lock" => {
+                let locked = !read_prefs(&ctx.config).mini_locked;
+                set_mini_locked(ctx, inner, locked);
+                ok
+            }
             "toggle_overlay" => {
                 let on = !read_prefs(&ctx.config).overlay_enabled;
                 set_overlay_enabled(ctx, inner, on);
@@ -1294,6 +1345,19 @@ mod tests {
             assert_eq!(extras_json(&read_prefs(&c), true, false, None, json!({}), 0)["mini_fade"], want);
             let _ = std::fs::remove_dir_all(d);
         }
+    }
+
+    #[test]
+    fn the_mini_player_is_unlocked_and_out_of_obs_unless_asked() {
+        let (c, d) = cfg("");
+        let p = read_prefs(&c);
+        assert!(!p.mini_locked && !p.mini_capture);
+        let _ = std::fs::remove_dir_all(d);
+        let (c, d) = cfg("[preferences]\nmini_locked = true\nmini_capture = true\n");
+        let p = read_prefs(&c);
+        assert!(p.mini_locked && p.mini_capture);
+        assert_eq!(extras_json(&p, true, false, None, json!({}), 0)["mini_locked"], true);
+        let _ = std::fs::remove_dir_all(d);
     }
 
     #[test]

@@ -115,8 +115,9 @@ struct Handles {
     topmost: CheckMenuItem<tauri::Wry>,
     overlay: CheckMenuItem<tauri::Wry>,
     lock: MenuItem<tauri::Wry>,
-    /// (mini open, overlay on, always on top, overlay locked) as last shown.
-    last: Mutex<(bool, bool, bool, bool)>,
+    mini_lock: CheckMenuItem<tauri::Wry>,
+    /// (mini open, overlay on, always on top, overlay locked, mini locked) as last shown.
+    last: Mutex<(bool, bool, bool, bool, bool)>,
     last_tip: Mutex<String>,
 }
 
@@ -160,6 +161,7 @@ fn on_menu(ctx: &Arc<Ctx>, id: &str) {
         "next" => player(ctx, "next"),
         "prev" => player(ctx, "prev"),
         "mini" => blocking(ctx, |c| log_err(c, "mini player", c.call("windows", "toggle_mini", json!({})))),
+        "mini_lock" => blocking(ctx, |c| log_err(c, "lock mini player", c.call("windows", "toggle_mini_lock", json!({})))),
         "topmost" => toggle_always_on_top(ctx),
         "overlay" => blocking(ctx, |c| log_err(c, "overlay", c.call("windows", "toggle_overlay", json!({})))),
         "lock" => toggle_overlay_lock(ctx),
@@ -190,6 +192,7 @@ impl Tray {
         let item = |id: &str, text: &str| MenuItem::with_id(app, id, text, true, None::<&str>);
         let check = |id: &str, text: &str, on: bool| CheckMenuItem::with_id(app, id, text, true, on, None::<&str>);
         let mini = item("mini", "Show mini player")?;
+        let mini_lock = check("mini_lock", "Lock mini player", ctx.config.get_bool("preferences", "mini_locked", false))?;
         let topmost = check("topmost", "Always on top", ctx.config.get_bool("preferences", "always_on_top", false))?;
         let overlay = check("overlay", "Desktop overlay", false)?;
         let lock = item("lock", "Unlock overlay to move")?;
@@ -205,6 +208,7 @@ impl Tray {
                 &item("prev", "Previous")?,
                 &sep()?,
                 &mini,
+                &mini_lock,
                 &topmost,
                 &overlay,
                 &lock,
@@ -235,7 +239,7 @@ impl Tray {
             b = b.icon(icon);
         }
         let icon = b.build(app)?;
-        Ok(Handles { icon, mini, topmost, overlay, lock, last: Mutex::new((false, false, ctx.config.get_bool("preferences", "always_on_top", false), true)), last_tip: Mutex::new(String::new()) })
+        Ok(Handles { icon, mini, topmost, overlay, lock, mini_lock, last: Mutex::new((false, false, ctx.config.get_bool("preferences", "always_on_top", false), true, ctx.config.get_bool("preferences", "mini_locked", false))), last_tip: Mutex::new(String::new()) })
     }
 
     /// Create the tray on the main thread and start the 1 s sync loop.
@@ -289,6 +293,7 @@ impl Tray {
             flag("overlay"),
             ctx.config.get_bool("preferences", "always_on_top", false),
             ctx.config.get_bool("window", "overlay_locked", true),
+            ctx.config.get_bool("preferences", "mini_locked", false),
         );
         let mut last = h.last.lock().unwrap();
         if last.0 != want.0 {
@@ -302,6 +307,9 @@ impl Tray {
         }
         if last.3 != want.3 {
             let _ = h.lock.set_text(if want.3 { "Unlock overlay to move" } else { "Lock overlay in place" });
+        }
+        if last.4 != want.4 {
+            let _ = h.mini_lock.set_checked(want.4);
         }
         *last = want;
     }

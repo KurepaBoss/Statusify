@@ -600,6 +600,8 @@ function build(): HTMLElement {
     { title: "Close to the tray", desc: "Closing the window keeps Statusify and your Discord status running.", ctl: prefSwitch("close_to_tray") },
     { title: "Start minimised to the tray", ctl: prefSwitch("start_minimized") },
     { title: "Fade the mini player", desc: "It turns see-through when the mouse isn't on it. Switch this off to keep it fully visible.", ctl: prefSwitch("mini_fade") },
+    { title: "Lock the mini player", desc: "It stays where it is and clicks go through it. Unlock it here or in the tray menu.", ctl: prefSwitch("mini_locked") },
+    { title: "Show the mini player in OBS", desc: "Lets OBS find it in Window Capture. It may also show up in Alt+Tab.", ctl: prefSwitch("mini_capture") },
     {
       title: "Launch at sign-in",
       desc: "Starts Statusify when you sign in. This switch is separate from the old Python Statusify's.",
@@ -626,6 +628,9 @@ function build(): HTMLElement {
     { title: "Window position", desc: "Move the window back to the centre of the screen.", ctl: btn("Centre", () => void call("shell", "center_window").catch(fail)) },
     { title: "Desktop shortcut", ctl: btn("Create", () => void call("shell", "create_shortcut").then(() => toast("Shortcut created on the Desktop"), fail)) },
   ]);
+  // OBS lists windows this way only on Windows.
+  const obsRow = [...windowCard.querySelectorAll<HTMLElement>(".set-row")].find((r) => r.textContent?.startsWith("Show the mini player in OBS"));
+  if (obsRow) reg(obsRow, (el) => (el.hidden = isLinux()));
   const legacyRow = [...windowCard.querySelectorAll<HTMLElement>(".set-row")].find((r) => r.textContent?.startsWith("The old Statusify"));
   if (legacyRow) reg(legacyRow, (el) => (el.hidden = !shell.legacy_startup));
 
@@ -738,7 +743,8 @@ function build(): HTMLElement {
     { title: "Show 'Listen on Spotify' button", desc: "Friends can open the track from your profile. Discord hides it from you.", ctl: prefSwitch("listen_button") },
     { title: "Long lyrics on two lines", desc: "Discord cuts long text off with \"…\". The rest of the lyric goes where the album name is.", ctl: prefSwitch("wrap_lyrics") },
     { title: "Show the album name", desc: "On the last line of your status, when no lyric needs it. Turn it off if you keep mistaking it for a lyric.", ctl: prefSwitch("show_album") },
-    { title: "Hide swear words", desc: "Your status shows f*** instead, in lyrics, song titles and names. English words only. The lyrics in Statusify itself stay as they are.", ctl: prefSwitch("censor_swears") },
+    { title: "Hide swear words", desc: "Your status shows f*** instead, in lyrics, song titles and names. \"Only slurs\" hides words that insult a group of people and leaves normal swearing. English words only. The lyrics in Statusify itself stay as they are." },
+    { full: seg([["Off", "false"], ["Only slurs", "slurs"], ["All", "true"]], () => String(P().censor_swears || "false"), (k) => setPref("censor_swears", k), true) },
     {
       title: "Your own picture",
       desc: "Shown on Discord instead of the album cover, for every song. Paste a link to a picture; leave it empty for the covers.",

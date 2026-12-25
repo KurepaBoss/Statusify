@@ -22,7 +22,7 @@
 //! `Presence::tick` is pure (snapshot + clock + settings in, effects out) so
 //! it is tested headless; `run_loop` drives it against the engine.
 
-use crate::censor::censor;
+use crate::censor::{censor, Hide};
 use crate::engine::plan::{self, Kind, Limits, Publish, Unit};
 use crate::engine::Engine;
 use crate::lyrics::{instrumental_gaps, join_lines, Lyrics};
@@ -101,8 +101,8 @@ pub struct Settings {
     pub wrap_lyrics: bool,
     /// The album name on the card's third line, when no lyric needs it.
     pub show_album: bool,
-    /// Stars over swear words in the song, artist, album and lyric (`censor`).
-    pub censor_swears: bool,
+    /// Stars over swear words or slurs in the song, artist, album and lyric (`censor`).
+    pub censor_swears: Hide,
     pub instrumental_text: String,
     pub offset_ms: i64,
     /// What the two text lines of the status say (see `render_template`).
@@ -170,7 +170,7 @@ impl Default for Settings {
             custom_image: String::new(),
             wrap_lyrics: true,
             show_album: true,
-            censor_swears: false,
+            censor_swears: Hide::Nothing,
             instrumental_text: DEFAULT_INSTRUMENTAL.into(),
             offset_ms: 0,
             details_template: DEFAULT_DETAILS_TEMPLATE.into(),
@@ -190,7 +190,7 @@ impl Settings {
             s.custom_image = c.get_or("preferences", "custom_image", "").trim().to_string();
             s.wrap_lyrics = c.get_bool("preferences", "wrap_lyrics", true);
             s.show_album = c.get_bool("preferences", "show_album", true);
-            s.censor_swears = c.get_bool("preferences", "censor_swears", false);
+            s.censor_swears = Hide::read(&c);
             let t = c.get_or("preferences", "instrumental_text", "");
             if !t.is_empty() {
                 s.instrumental_text = t;
@@ -252,12 +252,13 @@ pub struct ActivityInput<'a> {
 /// The activity: type 2 (Listening) so it sits beside a game instead of
 /// fighting it for the Playing slot.
 pub fn activity(a: &ActivityInput, s: &Settings, now_ms: i64) -> Value {
-    if s.censor_swears {
+    let hide = s.censor_swears;
+    if hide != Hide::Nothing {
         // Before anything is built from them, so no field can miss out.
-        let lines: Vec<String> = a.lines.iter().map(|l| censor(l).into_owned()).collect();
-        let (title, artist, album) = (censor(a.title), censor(a.artist), censor(a.album));
+        let lines: Vec<String> = a.lines.iter().map(|l| censor(l, hide).into_owned()).collect();
+        let (title, artist, album) = (censor(a.title, hide), censor(a.artist, hide), censor(a.album, hide));
         let clean = ActivityInput { title: &title, artist: &artist, album: &album, lines: &lines, ..*a };
-        return activity(&clean, &Settings { censor_swears: false, ..s.clone() }, now_ms);
+        return activity(&clean, &Settings { censor_swears: Hide::Nothing, ..s.clone() }, now_ms);
     }
     let label = cut(&format!("{} — {}", a.title, a.artist), 128);
     let f: Vec<&str> = a.lines.iter().map(String::as_str).filter(|l| !l.is_empty()).collect();

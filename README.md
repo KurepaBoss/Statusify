@@ -1,9 +1,9 @@
 <div align="center">
   <img src="docs/logo.png" width="128" alt="The Statusify logo" />
-  <h1>Statusify v3.5.6</h1>
+  <h1>Statusify v3.5.7</h1>
   <p><strong>Synced Spotify and YouTube Music lyrics on your Discord status. Free and open source, for Windows and Linux.</strong></p>
 
-  ![Statusify v3.5.6](https://img.shields.io/badge/Statusify-v3.5.6-brightgreen?style=for-the-badge)
+  ![Statusify v3.5.7](https://img.shields.io/badge/Statusify-v3.5.7-brightgreen?style=for-the-badge)
   ![Platform: Windows 10/11](https://img.shields.io/badge/Platform-Windows%2010%2F11-0078d6?style=for-the-badge)
   ![Platform: Linux](https://img.shields.io/badge/Platform-Linux-fcc624?style=for-the-badge&logo=linux&logoColor=black)
   ![License: MIT](https://img.shields.io/badge/License-MIT-yellow?style=for-the-badge)
@@ -33,11 +33,13 @@ Version 3 is a rewrite in Rust and [Tauri](https://tauri.app). It replaces the P
 
 ---
 
-## 🆕 What's New in v3.5.6
+## 🆕 What's New in v3.5.7
 
-**YouTube Music: many more songs have lyrics.** With the app in a language other than English, songs by more than one artist often had none, because YouTube Music translates the "and" and "feat." in their names. Statusify now finds them.
+**Lock the mini player.** It stays where it is and clicks go through it, like the lyrics overlay. Turn it on under **Settings → Window and startup**, or right-click the mini player. To unlock it, use Settings or the tray menu.
 
-**Lyrics aren't given up on so quickly.** When the lyrics site is busy, Statusify asks again instead of leaving the song without lyrics.
+**Windows: show the mini player in OBS.** With the new switch in the same place, OBS can find it in Window Capture. If the picture stays black there, set the capture method to *Windows 10 (1903 and up)*.
+
+**Hide only slurs.** **Settings → Discord → Hide swear words** now has three choices: off, only the words that insult a group of people, or all swear words. If you had it on, it stays on all.
 
 **Coming from 3.5.1 or older on Windows? Install this one by hand.** There, **Install update** closes Statusify and nothing happens. Quit Statusify (also from the icon next to the clock), then download and run [Statusify-Setup.exe](https://github.com/KurepaBoss/Statusify/releases/latest/download/Statusify-Setup.exe). Your settings and history stay. After that, the button works.
 
@@ -56,7 +58,7 @@ Notes for earlier versions are on the [Releases page](https://github.com/KurepaB
 - 📚 **Two lyric sources**, tried in order: Spotify's own lyrics, then [LRCLIB](https://lrclib.net). LRCLIB starts two and a half seconds into a song that still has no lyrics, so a slow source never leaves you without. Lyrics you've heard before load instantly from a local cache, and lyrics you pick by hand are pinned to the song.
 - ⏱️ **Timing offsets.** A global delay and a per-song offset (up to 5 seconds either way) for songs whose lyrics run early or late: **+** shows them later, **−** earlier.
 - 🚫 **Blacklist.** Songs whose artist or title contains one of your terms never reach Discord.
-- 🤐 **Hide swear words.** An optional switch that stars out English swear words in everything your status shows.
+- 🤐 **Hide swear words.** Stars out English swear words, or only slurs, in everything your status shows. Off unless you want it.
 - ✏️ **Status templates.** Choose what the two lines of your status say, from ready-made layouts or your own with `{title}`, `{artist}`, `{album}` and `{lyric}`.
 - 🎭 **App profiles.** Save several Discord Application IDs and switch between them without a restart.
 
@@ -237,7 +239,7 @@ Yes, with **Delay** at the bottom of the Lyrics page. Press **−** if they come
 Discord only allows 5 status updates every 20 seconds. In fast songs, Statusify groups lines together to stay under that, and sometimes it has to skip one.
 
 **Can I hide swear words?**
-Yes. Turn on **Settings → Discord → Hide swear words**. It works for English words.
+Yes, under **Settings → Discord → Hide swear words**. **All** hides every swear word it knows; **Only slurs** hides just the words that insult a group of people. It works for English words.
 
 **Does it update itself?**
 It tells you when there's a new version, and you press the button to install it. On Linux that works with the AppImage; the other packages are updated the way you installed them.

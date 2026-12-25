@@ -22,6 +22,7 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("--toggle-overlay", "Turn the desktop lyrics overlay on or off"),
     ("--toggle-overlay-lock", "Lock or unlock the overlay (unlocked, it can be moved)"),
     ("--toggle-mini", "Open or close the mini player"),
+    ("--toggle-mini-lock", "Lock or unlock the mini player (locked, clicks go through it)"),
     ("--quit", "Quit Statusify"),
 ];
 
@@ -81,6 +82,7 @@ pub fn run(ctx: &Arc<Ctx>, flag: &str) {
         }
         "--toggle-overlay-lock" => ctx.call("windows", "toggle_overlay_lock", json!({})),
         "--toggle-mini" => ctx.call("windows", "toggle_mini", json!({})),
+        "--toggle-mini-lock" => ctx.call("windows", "toggle_mini_lock", json!({})),
         "--quit" => {
             crate::shell_window::quit(ctx);
             Ok(json!(null))

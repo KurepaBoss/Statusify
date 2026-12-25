@@ -75,6 +75,8 @@ pub static DEFS: &[Def] = &[
     d("preferences", "close_to_tray", Kind::Bool, "false"),
     d("preferences", "start_minimized", Kind::Bool, "false"),
     d("preferences", "mini_fade", Kind::Bool, "true"),
+    d("preferences", "mini_locked", Kind::Bool, "false"),
+    d("preferences", "mini_capture", Kind::Bool, "false"),
     // Discord
     d("preferences", "show_paused_rpc", Kind::Bool, "false"),
     d("preferences", "status_shows_song", Kind::Bool, "true"),
@@ -83,7 +85,7 @@ pub static DEFS: &[Def] = &[
     d("preferences", "custom_image", Kind::Text, ""),
     d("preferences", "wrap_lyrics", Kind::Bool, "true"),
     d("preferences", "show_album", Kind::Bool, "true"),
-    d("preferences", "censor_swears", Kind::Bool, "false"),
+    d("preferences", "censor_swears", Kind::Choice(&["false", "slurs", "true"]), "false"),
     d("preferences", "instrumental_text", Kind::Text, INSTRUMENTAL_DEFAULT),
     d("preferences", "status_details_template", Kind::Text, crate::presence::DEFAULT_DETAILS_TEMPLATE),
     d("preferences", "status_state_template", Kind::Text, crate::presence::DEFAULT_STATE_TEMPLATE),

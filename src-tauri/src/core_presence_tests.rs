@@ -1394,7 +1394,9 @@ fn swear_words_are_hidden_everywhere_on_the_status_only_when_asked() {
     let lines = vec!["The fucking rain is on the window".to_string(), "And this shit is cold".to_string()];
     let input = ActivityInput { title: "Fuck It", artist: "The Bitches", album: "Good Shit", art: "", uri: "spotify:track:abc", lines: &lines, timing: None };
     assert_eq!(activity(&input, &Settings::default(), 0)["details"], "Fuck It — The Bitches", "off by default");
-    let on = Settings { censor_swears: true, ..Default::default() };
+    let slurs = Settings { censor_swears: crate::censor::Hide::Slurs, ..Default::default() };
+    assert_eq!(activity(&input, &slurs, 0)["details"], "Fuck It — The Bitches", "not a slur");
+    let on = Settings { censor_swears: crate::censor::Hide::All, ..Default::default() };
     let a = activity(&input, &on, 0);
     assert_eq!(a["details"], "F*** It — The B******");
     assert_eq!((a["state"].as_str(), a["assets"]["large_text"].as_str()), (Some("The f****** rain is on the window"), Some("And this s*** is cold")));
