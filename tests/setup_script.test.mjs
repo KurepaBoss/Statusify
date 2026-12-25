@@ -13,11 +13,11 @@ test("the setup script has no hidden control characters", () => {
 });
 
 test("the backup check recognises what Spicetify prints", () => {
-  assert.ok(text.includes(String.raw`"(?i)\b(error|warn\w*)\b"`));
   assert.ok(text.includes("data is outdated"));
 });
 
 test("a refusal without the word error is not taken for success", () => {
   assert.ok(text.includes("$script:SpiceCode = $LASTEXITCODE"));
-  assert.ok(text.includes('if ($SpiceCode -ne 0 -or $out -match "(?i)error") { $out = Spice backup apply }'));
+  assert.ok(text.includes("if ($SpiceCode -ne 0) { $out = Spice backup apply }"));
+  assert.ok(!/-match "[^"]*error/.test(text), "the word error alone means nothing");
 });

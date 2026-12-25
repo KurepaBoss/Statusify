@@ -39,6 +39,8 @@ Version 3 is a rewrite in Rust and [Tauri](https://tauri.app). It replaces the P
 
 **Windows: show the mini player in OBS.** With the new switch in the same place, OBS can find it in Window Capture. If the picture stays black there, set the capture method to *Windows 10 (1903 and up)*.
 
+**Windows: fewer false alarms in the set-up.** It could say it failed, or tell you to install Spotify again, only because GitHub was busy.
+
 **Hide only slurs.** **Settings → Discord → Hide swear words** now has three choices: off, only the words that insult a group of people, or all swear words. If you had it on, it stays on all.
 
 **Coming from 3.5.1 or older on Windows? Install this one by hand.** There, **Install update** closes Statusify and nothing happens. Quit Statusify (also from the icon next to the clock), then download and run [Statusify-Setup.exe](https://github.com/KurepaBoss/Statusify/releases/latest/download/Statusify-Setup.exe). Your settings and history stay. After that, the button works.

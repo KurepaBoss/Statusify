@@ -46,6 +46,6 @@ jobs:
           foreach ($v in 'old', 'new') { "task e2e$v result: " + (Get-ScheduledTaskInfo "e2e$v").LastTaskResult }
           Get-ChildItem $d\out-* | ForEach-Object { "`n===== $($_.Name)"; Get-Content $_ | Where-Object { $_ -notmatch '\[\d+/\d+\]' } }
           $n = Get-Content $d\out-new.json -Raw | ConvertFrom-Json
-          foreach ($c in 'fresh', 'again', 'spicetify_updated', 'spotify_updated') {
+          foreach ($c in 'fresh', 'again', 'spicetify_updated', 'spotify_updated', 'no_github') {
             if ($n.$c -ne 0 -or -not $n."${c}_works") { throw "Setup did not work: $c" }
           }

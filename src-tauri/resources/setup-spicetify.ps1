@@ -60,7 +60,9 @@ trap {
 
 function Spice {
     # Run spicetify, echo its output, and return it for inspection. Its exit code
-    # goes in $SpiceCode: it often refuses with only a warning, never "error".
+    # goes in $SpiceCode, and only that says whether it worked: it can refuse with
+    # just a warning, and it prints "error" when all it could not do was ask
+    # GitHub for its own latest version.
     # Spicetify writes progress to stderr; under Windows PowerShell 5.1 with
     # ErrorActionPreference=Stop that turns into a terminating error, so relax
     # it here and flatten the ErrorRecords back into plain text.
@@ -176,19 +178,18 @@ Step "Applying to Spotify (Spotify will restart)"
 $out = Spice apply
 # A backup made by an older Spicetify is refused too, but only with an "info" line
 # ("Preprocessed Spotify data is outdated"), so that wording is matched by itself.
-if (($out -match "(?i)\b(error|warn\w*)\b" -and $out -match "(?i)backup|version mismatch") -or
-    $out -match "(?i)data is outdated") {
+if ($SpiceCode -ne 0 -or $out -match "(?i)data is outdated") {
     Warn "Spotify needs a fresh backup first (normal after a new install or a Spotify update)"
     $out = Spice restore backup apply
     # Right after a Spotify update, `restore` refuses because the backup is of the
     # old version, and nothing after it runs. Spotify's files are new then, so
     # they can be backed up as they are.
-    if ($SpiceCode -ne 0 -or $out -match "(?i)error") { $out = Spice backup apply }
+    if ($SpiceCode -ne 0) { $out = Spice backup apply }
 }
 if ($SpiceCode -ne 0 -and $out -match "(?i)re-?install Spotify|cannot be backed up") {
     Finish 1 "Spotify's files can't be repaired as they are. Install Spotify again from https://www.spotify.com/download/windows/, open it once, then run this setup again."
 }
-if ($SpiceCode -ne 0 -or $out -match "(?i)\berror\b") {
+if ($SpiceCode -ne 0) {
     Finish 1 "Spicetify reported an error (see above). Try running this setup again with Spotify closed."
 }
 

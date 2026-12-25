@@ -9,7 +9,7 @@ function Run([string]$name) {
         & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $Script -Bridge $Bridge -NoPause *> $log
         $code = $LASTEXITCODE
         # Shared runners often hit GitHub's anonymous API limit; that is not what is tested here.
-        if ((Get-Content $log -Raw) -notmatch "rate limit") { break }
+        if ($code -eq 0 -or (Get-Content $log -Raw) -notmatch "rate limit") { break }
         Start-Sleep 45
     }
     Get-Process Spotify -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$env:APPDATA*" } | Stop-Process -Force -ErrorAction SilentlyContinue
@@ -40,9 +40,18 @@ try {
         Run "spicetify_updated"
         # A Spotify update: new .spa files beside the old unpacked folder, and a
         # backup that belongs to another version (#19).
-        Copy-Item "$stock\*.spa" "$sp\Apps" -Force
-        (Get-Content $cfg) -replace '^version(\s*)=.*', 'version$1= 1.2.0.1' | Set-Content $cfg
+        function Update-Spotify {
+            Copy-Item "$stock\*.spa" "$sp\Apps" -Force
+            (Get-Content $cfg) -replace '^version(\s*)=.*', 'version$1= 1.2.0.1' | Set-Content $cfg
+        }
+        Update-Spotify
         Run "spotify_updated"
+        # Spicetify cannot ask GitHub for its latest version (rate limit, blocked):
+        # it prints "error" and goes on.
+        $env:HTTPS_PROXY = "http://127.0.0.1:9"; $env:NO_PROXY = "raw.githubusercontent.com"
+        Update-Spotify
+        Run "no_github"
+        Remove-Item Env:HTTPS_PROXY, Env:NO_PROXY
     }
 } catch { $r.exception = "$_" }
 $r | ConvertTo-Json | Set-Content "$Out.json"
