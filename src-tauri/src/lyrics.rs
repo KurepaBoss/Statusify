@@ -106,6 +106,45 @@ pub fn clean_title(title: &str) -> String {
     SUFFIX.replace_all(&t, "").trim().to_string()
 }
 
+static VIDEO: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)\s*[\(\[][^\)\]]*\b(official|video|audio|lyrics?|visuali[sz]er)\b[^\)\]]*[\)\]]").unwrap()
+});
+
+/// "Numb (Official Video)" -> "Numb", on top of `clean_title`.
+pub fn bare_title(title: &str) -> String {
+    let t = clean_title(title);
+    let bare = VIDEO.replace_all(&t, "").trim().to_string();
+    if bare.is_empty() { t } else { bare }
+}
+
+/// The first of several artists. YouTube Music joins them with "and" in the
+/// user's language ("Lady Gaga ja Bruno Mars", "Lady Gaga и Bruno Mars"), so any
+/// short word without a capital counts as one. That also cuts "Kings of Leon"
+/// short: check what a search for it finds with `same_artists`.
+pub fn first_artist(artist: &str) -> String {
+    let head = artist.split([',', ';', '&', '•', '、', '،']).map(str::trim).find(|p| !p.is_empty()).unwrap_or("");
+    let mut out: Vec<&str> = vec![];
+    for w in head.split_whitespace() {
+        let joins = w.chars().count() <= 3 && w.chars().all(|c| c.is_alphabetic() && !c.is_uppercase());
+        if joins && !out.is_empty() {
+            break;
+        }
+        out.push(w);
+    }
+    out.join(" ")
+}
+
+/// Whether every word of `found` is in `ours`: "Lady Gaga, Bruno Mars" and "Lady
+/// Gaga" are in "Lady Gaga ja Bruno Mars"; "Kings of Convenience" is not in
+/// "Kings of Leon".
+pub fn same_artists(found: &str, ours: &str) -> bool {
+    let words = |s: &str| -> Vec<String> {
+        s.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_string).collect()
+    };
+    let (found, ours) = (words(found), words(ours));
+    !found.is_empty() && found.iter().all(|w| ours.contains(w))
+}
+
 /// Several lyric lines as one presence status: "a, b" or "a. b".
 pub fn join_lines(lines: &[&str]) -> String {
     let mut out = String::new();

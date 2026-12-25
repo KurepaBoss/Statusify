@@ -220,7 +220,7 @@ pub async fn search(client: &reqwest::Client, base: &str, text: &str, artist: &s
                 return res;
             }
         }
-        return get(vec![("q", text.trim().to_string())]).await;
+        return get(vec![("q", format!("{} {}", crate::lyrics::first_artist(artist), crate::lyrics::bare_title(title)))]).await;
     }
     res
 }
