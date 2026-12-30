@@ -229,3 +229,114 @@ fn replay_saved_songs() {
         }
     });
 }
+
+/// What can be read on the card over saved songs, alone and with a change that
+/// is not ours every 60 s / 20 s (through a copy of Discord's limiter). STEP=4
+/// takes every fourth song.
+#[test]
+#[ignore]
+fn replay_with_other_changes() {
+    let db = rusqlite::Connection::open(std::env::var("STATUSIFY_REPLAY_DB").unwrap()).unwrap();
+    let mut q = db.prepare("SELECT synced FROM lyrics WHERE mode='synced'").unwrap();
+    let songs: Vec<Vec<Line>> = q.query_map([], |r| r.get::<_, String>(0)).unwrap().filter_map(|s| serde_json::from_str(&s.unwrap()).ok()).collect();
+    let step: usize = std::env::var("STEP").ok().and_then(|v| v.parse().ok()).unwrap_or(1);
+    let songs: Vec<_> = songs.into_iter().step_by(step).collect();
+    let run = |name: String, two: bool, lim: Limits| {
+        let mut other = [0f64; 2];
+        let (mut total, mut read, mut full, mut wall, mut frames) = (0f64, 0f64, 0f64, 0f64, 0usize);
+        let (mut lines, mut unread, mut missed) = (0usize, 0usize, 0usize);
+        let mut slowest = 0f64;
+        for s in &songs {
+            let l = Lyrics { mode: "synced".into(), synced: s.clone(), plain: vec![], source: String::new() };
+            let dur = s.last().map_or(0, |x| x.start_ms + 5000);
+            let units = build_units(&l, dur, &crate::lyrics::instrumental_gaps(&l.synced, dur));
+            let mut sent: Vec<Publish> = vec![];
+            let mut timed = |pos: f64, h: &[f64], sh: &[String], lim: Limits| {
+                let t = std::time::Instant::now();
+                let r = plan(&units, pos, h, sh, pos, lim);
+                slowest = slowest.max(t.elapsed().as_secs_f64() * 1000.0);
+                r
+            };
+            {
+                let (mut pos, mut hist, mut shown) = (0f64, Vec::<f64>::new(), Vec::<String>::new());
+                while pos < dur as f64 {
+                    match timed(pos, &hist, &shown, lim).into_iter().next() {
+                        Some(e) if e.t <= pos + PLAN_HORIZON_MS / 2.0 => { pos = e.t; hist.push(e.t); shown = shown_for(&e); sent.push(e); }
+                        _ => pos += PLAN_HORIZON_MS / 2.0,
+                    }
+                }
+            }
+            frames += sent.len();
+            wall += dur as f64;
+            // time with all five of Discord's slots in use
+            for i in 4..sent.len() { full += (sent[i - 4].t + 20000.0 - sent[i].t).max(0.0); }
+            // The same updates through Discord's limiter, with a change that is not ours every 60 s / 20 s.
+            let deliver = |every: f64| -> Vec<Publish> {
+                let mut ev: Vec<(f64, Option<usize>)> = sent.iter().enumerate().map(|(i, e)| (e.t, Some(i))).collect();
+                let mut x = 7000.0;
+                while x < dur as f64 { ev.push((x, None)); x += every; }
+                ev.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+                let (mut slots, mut newest, mut wait, mut out) = (Vec::<f64>::new(), None::<usize>, None::<f64>, Vec::<Publish>::new());
+                for (t, i) in ev.into_iter().chain([(1e17, None)]) {
+                    if let Some(d) = wait.filter(|d| *d <= t) {
+                        slots.retain(|s| *s > d); slots.push(d + 20000.0); wait = None;
+                        if let Some(n) = newest { out.push(Publish { t: d, ..sent[n].clone() }); }
+                    }
+                    if t > 1e16 { break; }
+                    newest = i.or(newest);
+                    slots.retain(|s| *s > t);
+                    if slots.len() < 5 { slots.push(t + 20000.0); wait = None; if let Some(n) = newest { out.push(Publish { t, ..sent[n].clone() }); } }
+                    else { wait = Some(slots[0]); }
+                }
+                out
+            };
+            let visible = |sent: &[Publish], u: &Unit| -> f64 {
+                let card = if lim.font.is_double() { 30 } else { 34 };
+                let head: String = u.text.chars().take(READABLE as usize).collect();
+                let vis = |s: &str| s.chars().take(card).collect::<String>();
+                sent.iter().enumerate().map(|(i, e)| {
+                    let (a, b) = (e.t.max(u.start as f64), sent.get(i + 1).map_or(1e18, |n| n.t).min(u.end as f64));
+                    if b <= a || !e.lines.contains(&u.text) { return 0.0; }
+                    let ls: Vec<&str> = e.lines.iter().map(String::as_str).collect();
+                    let all = crate::lyrics::join_lines(&ls);
+                    let (x, y) = if two { crate::presence::wrap_lyric(&ls, card).unwrap_or((all, String::new())) } else { (all, String::new()) };
+                    if vis(&x).contains(&head) || vis(&y).contains(&head) { b - a } else { 0.0 }
+                }).sum()
+            };
+            let late = [deliver(60000.0), deliver(20000.0)];
+            for u in units.iter().filter(|u| u.kind == Kind::Line) {
+                for k in 0..2 { other[k] += visible(&late[k], u); }
+                lines += 1;
+                total += (u.end - u.start) as f64;
+                let (mut ok, mut seen) = (0f64, 0f64);
+                for (i, e) in sent.iter().enumerate() {
+                    let (a, b) = (e.t.max(u.start as f64), sent.get(i + 1).map_or(1e18, |n| n.t).min(u.end as f64));
+                    if b <= a || !e.lines.contains(&u.text) { continue; }
+                    ok += b - a;
+                    let card = if lim.font.is_double() { 30 } else { 34 };
+                    let need = (u.text.chars().count()).min(READABLE as usize);
+                    let head: String = u.text.chars().take(need).collect();
+                    let ls: Vec<&str> = e.lines.iter().map(String::as_str).collect();
+                    let vis = |s: &str| s.chars().take(card).collect::<String>();
+                    let all = crate::lyrics::join_lines(&ls);
+                    let (x, y) = if two { crate::presence::wrap_lyric(&ls, card).unwrap_or((all, String::new())) } else { (all, String::new()) };
+                    if vis(&x).contains(&head) || vis(&y).contains(&head) { seen += b - a; }
+                }
+                read += seen;
+                missed += (ok <= 0.0) as usize; unread += (seen <= 0.0) as usize;
+            }
+        }
+        println!("{name:<28} readable {:>5.1}% | other/60s {:>5.1}% | other/20s {:>5.1}% | never readable {:>5.1}%  never sent {:>5.1}%  updates/min {:>5.2}  limit full {:>5.1}%  slowest plan {:>7.1} ms", 100.0*read/total, 100.0*other[0]/total, 100.0*other[1]/total, 100.0*unread as f64/lines as f64, 100.0*missed as f64/lines as f64, frames as f64/wall*60000.0, 100.0*full/wall, slowest);
+    };
+    let base = Limits { even: true, card: Some(34), ..Default::default() };
+    let serif = crate::font::Font::Serif;
+    std::thread::scope(|sc| {
+        let run = &run;
+        for (tag, l) in [("2 lines", Limits { two_lines: true, ..base }), ("1 line", base), ("1 line serif", Limits { font: serif, card: Some(30), ..base })] {
+            // v3.6.0 did not know what a card with two lines shows.
+            let old = Limits { card: l.card.filter(|_| !l.two_lines), two_lines: false, ..l };
+            sc.spawn(move || run(format!("{tag}, v3.6.0"), l.two_lines, old));
+            sc.spawn(move || run(tag.to_string(), l.two_lines, Limits { full: FULL_WEIGHT, ..l }));
+        }
+    });
+}

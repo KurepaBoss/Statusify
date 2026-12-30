@@ -14,7 +14,8 @@
 //! ledger and never leaves while it is full. Discord's own client sends at most
 //! 5 changes of the user's presence per 20 s and holds back the newest one when
 //! that is used up. The limit is shared with changes we never see (idle, a
-//! detected game, another app), so we plan with RATE_CALLS and leave the rest.
+//! detected game, another app), so the planner avoids filling it
+//! (plan::FULL_WEIGHT).
 //! A clear never waits: the connection hangs up and dials again
 //! (discord::Update) and Discord drops the closed socket's activity at once.
 //! That is a change of the presence too, so it does take a slot. A slot counts
@@ -40,10 +41,7 @@ use tokio::sync::mpsc;
 
 /// Discord's limit on changes of the user's presence per RATE_WINDOW, whoever
 /// makes them.
-pub const DISCORD_CALLS: usize = 5;
-/// How many of those the lyrics use. The one left over keeps a change that is
-/// not ours from holding back the lyrics behind it.
-pub const RATE_CALLS: usize = 4;
+pub const RATE_CALLS: usize = 5;
 pub const RATE_WINDOW: Duration = Duration::from_secs(20);
 pub const MAX_STATE: usize = 128;
 /// A seek, a stall or a big offset change moves playback off the clock a
@@ -275,8 +273,10 @@ impl Settings {
         let template = self.lyric_template();
         let room = state_room(template, title, artist, album);
         if self.two_lines() {
+            let decoration = lyric_frame(&self.state_template).map_or(0, |(a, b)| a.chars().chain(b.chars()).count());
             // The halves are never quite alike.
-            return Limits { max_state: if self.lyric_font.is_double() { room.min(MAX_STATE * 7 / 8) } else { room }, ..lim };
+            let max_state = if self.lyric_font.is_double() { room.min(MAX_STATE * 7 / 8) } else { room };
+            return Limits { max_state, card: Some(self.lyric_font.card_line() - decoration), two_lines: true, ..lim };
         }
         // One line: what is behind its "…" is not read.
         let prefix = template.split_once("{lyric}").map_or(0, |(before, _)| {
@@ -634,9 +634,9 @@ pub struct Presence {
     /// paused indicator included, and every hang-up that took a presence down.
     /// Survives a Discord reconnect.
     rl: VecDeque<Slot>,
-    /// Slots the frames may use (RATE_CALLS). A field only so that a test can
-    /// show what the spare one is for by using it.
-    frame_calls: usize,
+    /// plan::FULL_WEIGHT. A field only so that a test can show what it is for
+    /// by taking it away.
+    full: f64,
     last_uri: Option<String>,
     was_playing: bool,
     /// When the current track (or resume) began, and why it waits.
@@ -693,7 +693,7 @@ impl Presence {
         Presence {
             fresh: true,
             rl: VecDeque::new(),
-            frame_calls: RATE_CALLS,
+            full: plan::FULL_WEIGHT,
             last_uri: None,
             was_playing: false,
             settle: None,
@@ -731,10 +731,10 @@ impl Presence {
         if self.have_presence {
             self.cleared(now);
         }
-        let (rl, frame_calls) = (std::mem::take(&mut self.rl), self.frame_calls);
+        let (rl, full) = (std::mem::take(&mut self.rl), self.full);
         *self = Presence::new(enabled, now);
         self.rl = rl;
-        self.frame_calls = frame_calls;
+        self.full = full;
     }
 
     /// Forget what was published so the next tick starts clean.
@@ -772,13 +772,7 @@ impl Presence {
     /// Slots left in the window.
     fn free_slots(&mut self, now: Instant) -> usize {
         self.prune(now);
-        self.calls().saturating_sub(self.rl.len())
-    }
-
-    /// How many entries the ledger may hold. A clear of our own is what the
-    /// spare slot is for; without one in the window it stays free.
-    fn calls(&self) -> usize {
-        if self.rl.iter().any(|s| s.clear) { DISCORD_CALLS } else { self.frame_calls }
+        RATE_CALLS.saturating_sub(self.rl.len())
     }
 
     fn note(&mut self, now: Instant, clear: bool) {
@@ -1043,7 +1037,7 @@ impl Presence {
             }
             let hist: Vec<f64> = self.rl.iter().map(|x| pos - now.saturating_duration_since(x.at).as_secs_f64() * 1000.0).collect();
             let wait = self.gate_until(known).map_or(0.0, |c| c.saturating_duration_since(now).as_secs_f64() * 1000.0);
-            let lim = Limits { calls: self.calls(), ..s.lyric_limits(&track.title, s.artist_of(track), &track.album) };
+            let lim = Limits { full: self.full, ..s.lyric_limits(&track.title, s.artist_of(track), &track.album) };
             self.upcoming = Some(plan::plan(&self.units, pos, &hist, &self.shown, pos + wait, lim));
             self.plan_anchor = (pos, now);
         }

@@ -575,14 +575,13 @@ fn a_pause_clears_after_the_hold_even_with_the_ledger_full() {
     let (at, a) = &sim.sends[1];
     assert!(a.is_none());
     assert!(*at >= t + 1500 && *at <= t + 1600, "cleared at {at}, paused at {t}");
-    // The clear took the spare slot: the ledger is as full as it was, and
-    // the resume is published when the first frame's slot frees.
+    // The clear took a slot as well, so the resume waits for two.
     s.is_playing = true;
     sim.play(t2, &mut s, 2050, 20_000, &set);
     assert_eq!(sim.sends.len(), 3);
     let (at, a) = &sim.sends[2];
     assert!(a.is_some());
-    assert!(*at >= first + 20_000 && *at <= first + 20_100, "republished at {at}, the frame that held the slot was sent at {first}");
+    assert!(*at >= t + 20_000 && *at <= t + 20_100, "republished at {at}, the frames that held the slots were sent at {first} and {t}");
 }
 
 #[test]
@@ -1114,7 +1113,7 @@ fn through_discord(ours: &[u64], others: &[u64]) -> Vec<Option<u64>> {
         while slots.front().is_some_and(|f| *f <= t) {
             slots.pop_front();
         }
-        assert!(slots.len() < DISCORD_CALLS);
+        assert!(slots.len() < RATE_CALLS);
         slots.push_back(t + 20_000);
         if let Some(i) = newest {
             late[i].get_or_insert(t - ours[i]);
@@ -1128,7 +1127,7 @@ fn through_discord(ours: &[u64], others: &[u64]) -> Vec<Option<u64>> {
         while slots.front().is_some_and(|f| *f <= t) {
             slots.pop_front();
         }
-        if slots.len() < DISCORD_CALLS {
+        if slots.len() < RATE_CALLS {
             waiting = None;
             out(t, newest, &mut slots);
         } else {
@@ -1143,10 +1142,10 @@ fn through_discord(ours: &[u64], others: &[u64]) -> Vec<Option<u64>> {
 
 /// Two minutes of a busy song through that limiter, with a change that is not
 /// ours every `other` ms: (lyrics more than 0.5 s late or replaced, sent, worst).
-fn lyrics_held_back(frame_calls: usize, other: u64) -> (usize, usize, u64) {
+fn lyrics_held_back(full: f64, other: u64) -> (usize, usize, u64) {
     let mut sim = Sim::new();
-    sim.p.frame_calls = frame_calls;
-    let mut s = snap("spotify:track:a", many_lines(100, 2500), 600_000);
+    sim.p.full = full;
+    let mut s = snap("spotify:track:a", many_lines(100, 4000), 600_000);
     sim.play(0, &mut s, 0, 120_000, &Settings::default());
     let ours: Vec<u64> = sim.sends.iter().map(|x| x.0).collect();
     let others: Vec<u64> = (1..).map(|k| k * other + 777).take_while(|t| *t < 120_000).collect();
@@ -1158,9 +1157,9 @@ fn lyrics_held_back(frame_calls: usize, other: u64) -> (usize, usize, u64) {
 fn a_change_that_is_not_ours_does_not_hold_the_lyrics_back() {
     // 2026-12-30: lyrics froze on Discord while our log looked fine.
     for other in [60_000u64, 21_000] {
-        let (before, now) = (lyrics_held_back(DISCORD_CALLS, other), lyrics_held_back(RATE_CALLS, other));
-        eprintln!("another change every {other} ms (held back, sent, worst ms): all 5 used {before:?}, one spare {now:?}");
-        assert!(before.0 > 0, "using all 5 must show the problem, or this proves nothing");
+        let (before, now) = (lyrics_held_back(0.0, other), lyrics_held_back(plan::FULL_WEIGHT, other));
+        eprintln!("another change every {other} ms (held back, sent, worst ms): every slot used {before:?}, now {now:?}");
+        assert!(before.0 > 0, "using every slot must show the problem, or this proves nothing");
         assert_eq!(now.0, 0, "{now:?}");
     }
 }
@@ -1178,7 +1177,7 @@ fn a_clear_takes_a_slot() {
     sim.play(t2, &mut s, t as i64, 40_000, &set);
     assert_eq!(sim.sends.iter().filter(|x| x.1.is_none()).count(), 1);
     let ours: Vec<u64> = sim.sends.iter().map(|x| x.0).collect();
-    assert!(max_in_window(&ours) <= DISCORD_CALLS, "{ours:?}");
+    assert!(max_in_window(&ours) <= RATE_CALLS, "{ours:?}");
     assert!(through_discord(&ours, &[]).iter().all(|l| *l == Some(0)), "{ours:?}");
 }
 

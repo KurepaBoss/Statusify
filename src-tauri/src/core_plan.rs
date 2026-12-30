@@ -40,6 +40,12 @@ pub const HIDDEN_WEIGHT: f64 = 0.8;
 /// A line counts as readable once this many of its characters are on the card.
 pub const READABLE: i64 = 10;
 pub const MAX_GROUP: usize = 6;
+/// Price of a full window, per ms in which one more change would have to wait.
+/// Discord's limit is shared with changes that are not ours (idle, a game,
+/// another app), and one of those in a full window holds the lyrics back. High
+/// enough to keep a slot free most of the time, low enough to use it for a line
+/// that would be missed otherwise.
+pub const FULL_WEIGHT: f64 = 0.2;
 pub const BEAM: usize = 8;
 /// Don't raise the instrumental marker in the gap's last second.
 pub const GAP_TAIL_MS: f64 = 1000.0;
@@ -166,14 +172,34 @@ pub struct Limits {
     /// length is then what Discord counts (spaces and commas count once).
     pub font: Font,
     /// Characters of lyric the card shows before its "…"; None when nothing
-    /// is hidden (a long lyric goes on to a second line).
+    /// is hidden.
     pub card: Option<usize>,
+    /// The lyric goes on where the album is: `card` counts for each of the
+    /// two lines (presence::wrap_lyric).
+    pub two_lines: bool,
+    /// FULL_WEIGHT, or 0 to use every slot as soon as there is a line for it.
+    pub full: f64,
 }
 
 impl Default for Limits {
     fn default() -> Self {
-        Limits { calls: 5, window_ms: 20000.0, max_state: 128, horizon_ms: PLAN_HORIZON_MS, even: false, font: Font::Normal, card: None }
+        Limits { calls: 5, window_ms: 20000.0, max_state: 128, horizon_ms: PLAN_HORIZON_MS, even: false, font: Font::Normal, card: None, two_lines: false, full: 0.0 }
     }
+}
+
+/// Which of `lines` can be read on a card that shows `card` characters on each
+/// of its two lyric lines: their first words must be in sight.
+pub fn in_sight(lines: &[&str], card: usize) -> Vec<bool> {
+    let cut = |s: String| s.chars().take(card).collect::<String>();
+    let (a, b) = crate::presence::wrap_lyric(lines, card).unwrap_or_else(|| (crate::lyrics::join_lines(lines), String::new()));
+    let (a, b) = (cut(a), cut(b));
+    lines
+        .iter()
+        .map(|l| {
+            let head: String = l.chars().take(READABLE as usize).collect();
+            a.contains(&head) || b.contains(&head)
+        })
+        .collect()
 }
 
 struct Node {
@@ -334,13 +360,15 @@ pub fn plan(units: &[Unit], pos_ms: f64, history_ms: &[f64], shown: &[String], g
                 }
                 let mut h2v = h[1..].to_vec();
                 h2v.push(t);
+                // How long one more change would have to wait after this one.
+                let full = lim.full * (h2v[0] + lim.window_ms - t).max(0.0);
                 let h2 = Rc::new(h2v);
                 if k != Kind::Line {
                     let w = if k == Kind::Gap { GAP_WEIGHT } else { TITLE_WEIGHT };
                     let ev = Publish { t, kind: k, lines: vec![], start: units[u].start, end: units[u].end, first: None, last: None };
                     let d = Rc::new(vec![tid[u]]);
                     let back = Some(Rc::new(Node { prev: st.back.clone(), ev }));
-                    push(&mut layers, &ahead, u + 1, St { cost: st.cost + w * (t - su), h: h2, d, back });
+                    push(&mut layers, &ahead, u + 1, St { cost: st.cost + full + w * (t - su), h: h2, d, back });
                     continue;
                 }
                 // Only the first line can be late: the rest have not started.
@@ -359,7 +387,7 @@ pub fn plan(units: &[Unit], pos_ms: f64, history_ms: &[f64], shown: &[String], g
                     if length > lim.max_state as i64 && j > u {
                         break;
                     }
-                    if let Some(card) = lim.card {
+                    if let Some(card) = lim.card.filter(|_| !lim.two_lines) {
                         if j > u {
                             before += sep[j];
                             if card as i64 - before < chars[j].min(READABLE) {
@@ -369,6 +397,11 @@ pub fn plan(units: &[Unit], pos_ms: f64, history_ms: &[f64], shown: &[String], g
                         before += chars[j];
                     }
                     group.push(units[j].text.clone());
+                    if let (true, Some(card), true) = (lim.two_lines, lim.card, j > u) {
+                        let lines: Vec<&str> = group.iter().map(String::as_str).collect();
+                        let sight = in_sight(&lines, card);
+                        hidden = (1..lines.len()).filter(|i| !sight[*i]).map(|i| HIDDEN_WEIGHT * (end[u + i] - start[u + i])).sum();
+                    }
                     if let Err(p) = gids.binary_search(&tid[j]) {
                         gids.insert(p, tid[j]);
                     }
@@ -384,7 +417,7 @@ pub fn plan(units: &[Unit], pos_ms: f64, history_ms: &[f64], shown: &[String], g
                     let back = Some(Rc::new(Node { prev: st.back.clone(), ev }));
                     let extra = (b - u - 1) as f64;
                     let packed = if lim.even { extra * extra } else { extra };
-                    let cost = st.cost + late + hidden + EXTRA_LINE_COST * packed;
+                    let cost = st.cost + full + late + hidden + EXTRA_LINE_COST * packed;
                     push(&mut layers, &ahead, b, St { cost, h: h2.clone(), d: Rc::new(gids.clone()), back });
                 }
             }
