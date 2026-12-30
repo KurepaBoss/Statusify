@@ -262,7 +262,7 @@ async fn cached_lyrics_get_their_word_timing_back_from_the_sidecar_and_history()
     let st2 = State::new(&d);
     let e2 = engine();
     track(&st2, &e2, "u1", "");
-    e2.set_lyrics(e.snapshot().lyrics.clone());
+    e2.set_lyrics((*e.snapshot().lyrics).clone());
     st2.on_lyrics(&e2);
     assert_eq!(e2.snapshot().extras["np_timing"]["lines"][0]["endMs"], 2500);
     // 4. other lyrics for the same track (a pinned search result) do not match

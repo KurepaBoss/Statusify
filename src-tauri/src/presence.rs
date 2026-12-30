@@ -676,7 +676,7 @@ pub struct Presence {
     /// replaced it must not be skipped as a duplicate.
     shown: Vec<String>,
     upcoming: Option<Vec<Publish>>,
-    plan_src: Option<(Lyrics, i64)>,
+    plan_src: Option<(Arc<Lyrics>, i64)>,
     plan_anchor: (f64, Instant),
     units: Vec<Unit>,
     cur_key: UnitKey,
@@ -891,6 +891,12 @@ impl Presence {
         self.cur_line.as_ref().is_some_and(|l| self.shown.contains(l))
     }
 
+    /// Nothing to do until something changes: no Discord, or not playing (or
+    /// switched off) with no pause to act on and no clear owed.
+    pub fn idle(&self, snap: &Snapshot, s: &Settings) -> bool {
+        snap.discord_user.is_none() || ((!snap.is_playing || !s.enabled) && self.pause_since.is_none() && self.owed.is_none())
+    }
+
     pub fn tick(&mut self, snap: &Snapshot, now: Instant, now_ms: i64, s: &Settings) -> Vec<Effect> {
         let mut out = Vec::new();
         if snap.discord_user.is_none() {
@@ -1025,7 +1031,7 @@ impl Presence {
         let src_changed = self
             .plan_src
             .as_ref()
-            .is_none_or(|(l, d)| *d != snap.duration_ms || *l != snap.lyrics);
+            .is_none_or(|(l, d)| *d != snap.duration_ms || !(Arc::ptr_eq(l, &snap.lyrics) || *l == snap.lyrics));
         if self.upcoming.is_none() || jumped || src_changed || pos >= self.plan_anchor.0 + plan::PLAN_HORIZON_MS / 2.0 {
             // Re-plan: after every send, when the lyrics change, after a
             // seek, and before the horizon runs out.
@@ -1110,24 +1116,55 @@ impl Presence {
     }
 }
 
+/// The settings, read again only when they or the track change.
+#[derive(Default)]
+pub struct SettingsCache(Option<(Option<u64>, String, Settings)>);
+
+impl SettingsCache {
+    pub fn get(&mut self, e: &Engine, snap: &Snapshot) -> &Settings {
+        let rev = e.config().map(|c| c.revision()); // before the values
+        let uri = snap.track.as_ref().map_or("", |t| t.uri.as_str());
+        if !self.0.as_ref().is_some_and(|(r, u, _)| *r == rev && u == uri) {
+            self.0 = Some((rev, uri.to_string(), Settings::from_engine(e, snap)));
+        }
+        let s = &mut self.0.as_mut().unwrap().2;
+        s.enabled = e.core.rpc_enabled(); // not in the file
+        s
+    }
+}
+
+/// How often the loop looks when nothing is playing. It is woken at once when
+/// something changes; this is for what has no wake-up (the RPC switch, the
+/// test button).
+const IDLE_TICK: Duration = Duration::from_millis(250);
+
 /// Drive the presence against the engine forever, sending to Discord.
 pub async fn run_loop(engine: Arc<Engine>, tx: mpsc::UnboundedSender<crate::discord::Update>) {
     engine.core.with(|c| c.presence_running = true);
     let mut p = Presence::new(engine.core.rpc_enabled(), Instant::now());
     let mut test_waiting = false;
+    let mut settings = SettingsCache::default();
+    let mut idle = false;
     loop {
-        tokio::time::sleep(Duration::from_millis(50)).await;
+        if idle {
+            tokio::select! {
+                _ = tokio::time::sleep(IDLE_TICK) => {}
+                _ = engine.wake.notified() => {}
+            }
+        } else {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
         let snap = engine.snapshot();
         let now = Instant::now();
         let now_ms = crate::state::now_ms();
-        let s = Settings::from_engine(&engine, &snap);
+        let s = settings.get(&engine, &snap);
         if let Some(at) = crate::discord::LINK.take_answer() {
             p.answered(at);
         }
         if engine.core.with(|c| std::mem::take(&mut c.test_request)) {
             if snap.discord_user.is_some() {
                 if p.has_slot(now) {
-                    let _ = tx.send(Some(test_activity(&s, now_ms)));
+                    let _ = tx.send(Some(test_activity(s, now_ms)));
                     p.record_external(now);
                     test_waiting = false;
                     crate::log("Test presence sent — check your Discord profile");
@@ -1143,7 +1180,7 @@ pub async fn run_loop(engine: Arc<Engine>, tx: mpsc::UnboundedSender<crate::disc
                 crate::log("Test presence: not connected to Discord");
             }
         }
-        for e in p.tick(&snap, now, now_ms, &s) {
+        for e in p.tick(&snap, now, now_ms, s) {
             match e {
                 Effect::Send(u) => {
                     let _ = tx.send(u);
@@ -1154,6 +1191,7 @@ pub async fn run_loop(engine: Arc<Engine>, tx: mpsc::UnboundedSender<crate::disc
                 Effect::Log(m) => crate::log(&m),
             }
         }
+        idle = p.idle(&snap, s);
     }
 }
 

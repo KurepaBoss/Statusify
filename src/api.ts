@@ -1,6 +1,7 @@
 // Shared frontend API. Every page/window talks to the backend through this.
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { movePosition, type Position } from "./snapshot_position";
 
 export type Line = { startMs: number; words: string };
 export type Lyrics = { mode: "synced" | "plain" | "none" | string; synced: Line[]; plain: string[]; source: string };
@@ -54,4 +55,9 @@ function publish(s: Snapshot) {
 }
 
 listen<Snapshot>("snapshot", (e) => publish(e.payload));
+// Most reports only move the position: the lyrics are not sent again for those.
+listen<Position>("position", (e) => {
+  const s = movePosition(latest, e.payload);
+  if (s) publish(s);
+});
 invoke<Snapshot>("snapshot").then(publish);

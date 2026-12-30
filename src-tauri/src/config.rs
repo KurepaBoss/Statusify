@@ -6,6 +6,7 @@
 //! it half-written. Sections and keys keep their order.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
 type Section = (String, Vec<(String, String)>);
@@ -13,6 +14,8 @@ type Section = (String, Vec<(String, String)>);
 pub struct Config {
     path: PathBuf,
     data: Mutex<Vec<Section>>,
+    /// Counts the changes, so that what was read can be kept until the next.
+    rev: AtomicU64,
     /// The file existed but could not be read (sharing violation, permissions).
     /// Like Python's "Config unreadable - using defaults", the app runs on
     /// defaults, but nothing is ever written back over the unread file.
@@ -156,7 +159,7 @@ impl Config {
                 *v = unescape_pct(v);
             }
         }
-        let cfg = Config { path, data: Mutex::new(data), read_failed };
+        let cfg = Config { path, data: Mutex::new(data), rev: AtomicU64::new(0), read_failed };
         if repaired {
             crate::log("Config: repaired garbled (double-encoded) text values");
             cfg.save();
@@ -213,6 +216,11 @@ impl Config {
         d.iter().find(|(n, _)| n == section).map(|(_, kv)| kv.clone()).unwrap_or_default()
     }
 
+    /// Goes up with every set() and remove(). Read it before the settings.
+    pub fn revision(&self) -> u64 {
+        self.rev.load(Ordering::Acquire)
+    }
+
     pub fn set(&self, section: &str, key: &str, value: &str) {
         let key = key.to_lowercase();
         let text = {
@@ -229,6 +237,7 @@ impl Config {
                 Some(e) => e.1 = value.to_string(),
                 None => kv.push((key, value.to_string())),
             }
+            self.rev.fetch_add(1, Ordering::Release);
             render(&d)
         };
         self.write_text(&text);
@@ -241,6 +250,7 @@ impl Config {
             if let Some((_, kv)) = d.iter_mut().find(|(n, _)| n == section) {
                 kv.retain(|(k, _)| *k != key);
             }
+            self.rev.fetch_add(1, Ordering::Release);
             render(&d)
         };
         self.write_text(&text);

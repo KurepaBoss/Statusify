@@ -208,7 +208,7 @@ impl State {
         let uri = s.track.as_ref().map(|t| t.uri.clone()).ok_or("nothing is playing")?;
         // What was showing before, so unpinning can go back to it.
         if !engine.is_pinned() && (s.lyrics.mode == "synced" || s.lyrics.mode == "plain") {
-            self.stash.lock().unwrap().insert(uri, s.lyrics.clone());
+            self.stash.lock().unwrap().insert(uri, (*s.lyrics).clone());
         }
         picked.source = PIN_SOURCE.into();
         let mode = picked.mode.clone();

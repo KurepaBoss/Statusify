@@ -26,7 +26,7 @@ fn snap(uri: &str, l: Lyrics, dur: i64) -> Snapshot {
     });
     s.duration_ms = dur;
     s.is_playing = true;
-    s.lyrics = l;
+    s.lyrics = l.into();
     s.discord_user = Some("kurepa".into());
     s
 }
@@ -287,7 +287,7 @@ fn unknown_lyrics_keep_the_long_settle_and_publish_as_soon_as_they_arrive() {
     let mut s = snap("spotify:track:a", Lyrics::none(), 30000);
     let t = sim.play(0, &mut s, 0, 750, &set);
     assert!(sim.sends.is_empty());
-    s.lyrics = sheet(&[(0, "first"), (6000, "second")]);
+    s.lyrics = sheet(&[(0, "first"), (6000, "second")]).into();
     sim.play(t, &mut s, t as i64, 1500, &set);
     assert_eq!(sim.states(), vec!["first"]);
     assert!(sim.sends[0].0 >= 800 && sim.sends[0].0 <= 900, "sent at {}", sim.sends[0].0);
@@ -1280,7 +1280,7 @@ fn stress_run(seed: u64) {
                 fresh.discord_user = s.discord_user.clone();
                 if n % 3 == 0 && rng.below(10) < 4 {
                     // the bridge's answer comes in a moment
-                    fresh.lyrics = Lyrics::none();
+                    fresh.lyrics = Lyrics::none().into();
                     late = Some((t + 200 + rng.below(2800), lyrics));
                 } else {
                     late = None;
@@ -1316,7 +1316,7 @@ fn stress_run(seed: u64) {
             s.discord_user = Some("kurepa".into());
         }
         if late.as_ref().is_some_and(|(at, _)| t >= *at) {
-            s.lyrics = late.take().unwrap().1;
+            s.lyrics = late.take().unwrap().1.into();
         }
         sim.at(t, &mut s, pos, &set);
         last_pos_at = (t, pos);
@@ -1690,4 +1690,104 @@ fn a_long_line_on_one_line_keeps_its_font_and_is_cut() {
         assert!(t.contains(&Font::Serif.apply("Don't come at the youth")), "{t}");
         assert!(a["assets"].get("large_text").is_none(), "no second lyric line: {a}");
     }
+}
+
+#[test]
+fn the_loop_idles_only_when_nothing_is_due() {
+    let set = Settings::default();
+    let t0 = Instant::now();
+    let mut p = Presence::new(true, t0);
+    let mut s = snap("a", sheet(&[(0, "first"), (6000, "second")]), 60_000);
+    let mut step = |p: &mut Presence, s: &Snapshot, ms: u64| {
+        p.tick(s, t0 + Duration::from_millis(ms), BASE_MS + ms as i64, &set);
+        p.idle(s, &set)
+    };
+    s.position_at_ms = BASE_MS;
+    assert!((0..100).all(|i| !step(&mut p, &s, i * 50)), "playing");
+    s.is_playing = false;
+    assert!(!step(&mut p, &s, 5_000), "a pause that may be a short one");
+    let mut ms = 5_000;
+    while !step(&mut p, &s, ms) {
+        ms += 50;
+        assert!(ms < 60_000, "the clear went out, so it idles");
+    }
+    assert!(!p.have_presence, "not before the clear");
+    s.is_playing = true;
+    assert!(!step(&mut p, &s, ms + 50), "playing again");
+    s.discord_user = None;
+    assert!(step(&mut p, &s, ms + 100), "no Discord");
+}
+
+#[tokio::test]
+async fn the_idle_loop_is_woken_by_a_change() {
+    let e = Engine::new(None, |_| {});
+    let e2 = e.clone();
+    let woken = tokio::spawn(async move { e2.wake.notified().await });
+    e.update(|s| s.is_playing = true);
+    tokio::time::timeout(Duration::from_secs(5), woken).await.expect("woken").unwrap();
+}
+
+#[test]
+fn kept_settings_follow_every_change() {
+    let d = std::env::temp_dir().join(format!("statusify-setcache-{}", crate::state::now_ms()));
+    std::fs::create_dir_all(&d).unwrap();
+    let cfg = Arc::new(crate::config::Config::open(&d));
+    let e = Engine::new(None, |_| {});
+    let mut kept = SettingsCache::default();
+    let mut s = snap("spotify:track:a", Lyrics::none(), 60_000);
+    assert!(kept.get(&e, &s).wrap_lyrics, "before there is a file");
+    cfg.set("preferences", "wrap_lyrics", "false");
+    e.set_config(cfg.clone());
+    assert!(!kept.get(&e, &s).wrap_lyrics, "the file arrived");
+    cfg.set("preferences", "wrap_lyrics", "true");
+    assert!(kept.get(&e, &s).wrap_lyrics);
+    cfg.remove("preferences", "wrap_lyrics");
+    cfg.set("preferences", "lyric_delay_ms", "100");
+    assert_eq!(kept.get(&e, &s).offset_ms, 100);
+    cfg.set("offsets", &crate::lyrics::offset_key("spotify:track:b"), "300");
+    assert_eq!(kept.get(&e, &s).offset_ms, 100);
+    s.track.as_mut().unwrap().uri = "spotify:track:b".into();
+    assert_eq!(kept.get(&e, &s).offset_ms, 300, "another song, its own delay");
+    e.core.set_rpc_enabled(false);
+    assert!(!kept.get(&e, &s).enabled, "the switch is not in the file");
+    let _ = std::fs::remove_dir_all(d);
+}
+
+/// What a wake-up of the loop and a position report cost, copied and shared.
+#[test]
+#[ignore]
+fn pipeline_cost() {
+    let d = std::env::temp_dir().join(format!("statusify-cost-{}", crate::state::now_ms()));
+    std::fs::create_dir_all(&d).unwrap();
+    let e = Engine::new(None, |_| {});
+    e.set_config(Arc::new(crate::config::Config::open(&d)));
+    let words: Vec<(i64, &str)> = (0..60).map(|i| (i * 3000, "a line of a song, about as long as they are")).collect();
+    let s = snap("spotify:track:a", sheet(&words), 180_000);
+    e.update(|x| *x = s.clone());
+    let time = |name: &str, f: &mut dyn FnMut()| {
+        let t = Instant::now();
+        for _ in 0..20_000 {
+            f();
+        }
+        println!("{name:<28}{:>8.2} us", t.elapsed().as_secs_f64() * 1e6 / 20_000.0);
+    };
+    let mut kept = SettingsCache::default();
+    time("wake-up, everything copied", &mut || {
+        let mut c = e.snapshot();
+        c.lyrics = Arc::new((*c.lyrics).clone());
+        std::hint::black_box((Settings::from_engine(&e, &c), c));
+    });
+    time("wake-up, shared", &mut || {
+        let c = e.snapshot();
+        std::hint::black_box(kept.get(&e, &c));
+    });
+    let pos = crate::state::Position { uri: "spotify:track:a".into(), position_ms: 1, position_at_ms: BASE_MS };
+    time("report, whole state", &mut || {
+        std::hint::black_box(serde_json::to_string(&e.snapshot()).unwrap());
+    });
+    time("report, position", &mut || {
+        std::hint::black_box(serde_json::to_string(&pos).unwrap());
+    });
+    println!("bytes: {} -> {}", serde_json::to_string(&e.snapshot()).unwrap().len(), serde_json::to_string(&pos).unwrap().len());
+    let _ = std::fs::remove_dir_all(d);
 }

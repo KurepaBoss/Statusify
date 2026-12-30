@@ -257,7 +257,7 @@ impl Lease {
     /// while the engine is locked, so the last one to look is right.
     fn publish(&self) {
         self.engine.update(|s| {
-            s.extras.insert("spotify_bridge".into(), self.outbox.has_spotify().into());
+            Arc::make_mut(&mut s.extras).insert("spotify_bridge".into(), self.outbox.has_spotify().into());
         });
     }
 

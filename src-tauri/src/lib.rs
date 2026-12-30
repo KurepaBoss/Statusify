@@ -237,6 +237,10 @@ pub fn run() {
             let engine = Engine::new(store, move |s| {
                 let _ = h.emit("snapshot", s);
             });
+            let h = handle.clone();
+            engine.set_on_position(move |p| {
+                let _ = h.emit("position", p);
+            });
             let config = Arc::new(config::Config::open(&dir));
             let outbox = bridge::Outbox::default();
             // The stand-in for the Spicetify bridge when it is not connected.

@@ -18,7 +18,7 @@ use crate::config::Config;
 use crate::db::{now_iso, Store};
 use crate::lrclib;
 use crate::lyrics::{is_withdrawn, offset_key, resolve_offset_ms, Line, Lyrics};
-use crate::state::{now_ms, Snapshot, Track};
+use crate::state::{now_ms, Position, Snapshot, Track};
 use serde_json::Value;
 use std::collections::{HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
@@ -104,6 +104,11 @@ pub struct Engine {
     /// LRCLIB retry backoff step (3 s, 6 s); shortened in tests.
     pub lrclib_backoff: Duration,
     on_change: Box<dyn Fn(&Snapshot) + Send + Sync>,
+    /// Told of a report that only moved the position (Engine::set_on_position).
+    on_position: OnceLock<Box<dyn Fn(&Position) + Send + Sync>>,
+    /// Wakes the presence loop when it idles: something other than the
+    /// position changed.
+    pub wake: tokio::sync::Notify,
     events: broadcast::Sender<Event>,
     /// statusify.cfg, once the core feature hands it over (Engine::set_config).
     config: OnceLock<Arc<Config>>,
@@ -162,12 +167,19 @@ impl Engine {
             lrclib_early: LRCLIB_EARLY,
             lrclib_backoff: Duration::from_secs(3),
             on_change: Box::new(on_change),
+            on_position: OnceLock::new(),
+            wake: tokio::sync::Notify::new(),
             events: broadcast::channel(256).0,
             config: OnceLock::new(),
             core: core_state::Shared::default(),
             epoch: std::time::Instant::now(),
             skew_ms: AtomicI64::new(0),
         })
+    }
+
+    /// Send plain position reports here instead of a whole snapshot.
+    pub fn set_on_position(&self, f: impl Fn(&Position) + Send + Sync + 'static) {
+        let _ = self.on_position.set(Box::new(f));
     }
 
     /// Monotonic ms for listening time. Tests run on a frozen clock that
@@ -273,7 +285,7 @@ impl Engine {
     /// Feature data for the UI: lands in snapshot.extras[key].
     pub fn set_extra(&self, key: &str, value: Value) {
         self.update(|s| {
-            s.extras.insert(key.to_string(), value);
+            Arc::make_mut(&mut s.extras).insert(key.to_string(), value);
         });
     }
 
@@ -323,6 +335,7 @@ impl Engine {
 
     fn changed(&self) {
         let s = self.snapshot();
+        self.wake.notify_one();
         (self.on_change)(&s);
     }
 
@@ -354,7 +367,7 @@ impl Engine {
                 let _ = st.save_lyrics(&t.uri, &l);
             }
         }
-        g.snap.lyrics = l;
+        g.snap.lyrics = Arc::new(l);
         self.emit(Event::LyricsChanged);
     }
 
@@ -477,7 +490,7 @@ impl Engine {
                 g.last_pos_ms = None;
             }
             g.snap.is_playing = true;
-            g.snap.lyrics = Lyrics::none();
+            g.snap.lyrics = Arc::new(Lyrics::none());
             g.beats.clear();
             g.tempo = 0.0;
             if same {
@@ -527,9 +540,8 @@ impl Engine {
         g.last_pos_ms = Some(pos);
         g.snap.position_ms = pos;
         g.snap.position_at_ms = now_ms();
-        if let Some(d) = i(m, "duration_ms") {
-            g.snap.duration_ms = d;
-        }
+        let resized = dur != g.snap.duration_ms;
+        g.snap.duration_ms = dur;
         let resumed = playing && !g.snap.is_playing;
         let paused = !playing && g.snap.is_playing;
         if paused {
@@ -552,6 +564,11 @@ impl Engine {
                 g.play.saved_ms = ms;
             }
         }
+        let only_position = (!resumed && !paused && !resized).then(|| Position {
+            uri: g.snap.track.as_ref().map(|t| t.uri.clone()).unwrap_or_default(),
+            position_ms: pos,
+            position_at_ms: g.snap.position_at_ms,
+        });
         drop(g);
         if resumed {
             self.emit(Event::Resumed);
@@ -559,7 +576,10 @@ impl Engine {
         if paused {
             self.emit(Event::Paused);
         }
-        self.changed();
+        match (only_position, self.on_position.get()) {
+            (Some(p), Some(f)) => f(&p),
+            _ => self.changed(),
+        }
     }
 
     fn on_lyrics(self: &Arc<Self>, m: &Value) {

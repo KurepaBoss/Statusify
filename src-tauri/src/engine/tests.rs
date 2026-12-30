@@ -494,3 +494,45 @@ fn a_guest_on_the_song_is_blacklisted_too() {
     // What "Blacklist this song" saves: the main artist and the title.
     assert!(is_hidden(&terms[1..], "Main", "Main, Guest", "Song") && is_hidden(&terms[1..], "Main", "", "Song"));
 }
+
+#[tokio::test]
+async fn a_plain_position_report_does_not_send_the_whole_state() {
+    let full = Arc::new(AtomicUsize::new(0));
+    let f = full.clone();
+    let e = Engine::new(None, move |_| {
+        f.fetch_add(1, Ordering::SeqCst);
+    });
+    let moved = Arc::new(Mutex::new(Vec::<Position>::new()));
+    let m = moved.clone();
+    e.set_on_position(move |p| m.lock().unwrap().push(p.clone()));
+    let at = |ms: i64, playing: bool, dur: i64| e.handle(&json!({"type":"position","position_ms":ms,"duration_ms":dur,"is_playing":playing}));
+    track(&e, "u1");
+    at(0, true, 100_000);
+    let n = full.load(Ordering::SeqCst);
+    moved.lock().unwrap().clear();
+
+    at(500, true, 100_000);
+    assert_eq!(full.load(Ordering::SeqCst), n, "only the position moved");
+    let got = moved.lock().unwrap().clone();
+    assert_eq!(got.iter().map(|p| (p.uri.as_str(), p.position_ms)).collect::<Vec<_>>(), [("u1", 500)]);
+    assert_eq!(e.snapshot().position_ms, 500);
+
+    // A pause, a resume and a corrected length are more than a position.
+    at(600, false, 100_000);
+    assert_eq!(full.load(Ordering::SeqCst), n + 1);
+    at(600, true, 100_000);
+    assert_eq!(full.load(Ordering::SeqCst), n + 2);
+    at(700, true, 90_000);
+    assert_eq!(full.load(Ordering::SeqCst), n + 3);
+    assert_eq!(moved.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn snapshots_share_the_lyrics_and_keep_their_own_extras() {
+    let e = Engine::new(None, |_| {});
+    e.set_extra("a", json!(1));
+    let (one, two) = (e.snapshot(), e.snapshot());
+    assert!(Arc::ptr_eq(&one.lyrics, &two.lyrics) && Arc::ptr_eq(&one.extras, &two.extras));
+    e.set_extra("a", json!(2));
+    assert_eq!((&one.extras["a"], &e.snapshot().extras["a"]), (&json!(1), &json!(2)), "an old snapshot does not change");
+}

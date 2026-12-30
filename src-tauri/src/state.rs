@@ -2,6 +2,7 @@
 
 use crate::lyrics::Lyrics;
 use serde::Serialize;
+use std::sync::Arc;
 
 #[derive(Clone, Debug, Serialize, Default, PartialEq)]
 pub struct Track {
@@ -17,6 +18,7 @@ pub struct Track {
     pub link: String,
 }
 
+/// Cloned many times a second, so the big parts (lyrics, extras) are shared.
 #[derive(Clone, Debug, Serialize, Default)]
 pub struct Snapshot {
     pub track: Option<Track>,
@@ -26,12 +28,21 @@ pub struct Snapshot {
     pub position_at_ms: i64,
     pub duration_ms: i64,
     pub is_playing: bool,
-    pub lyrics: Lyrics,
+    pub lyrics: Arc<Lyrics>,
     pub bridge_connected: bool,
     pub discord_user: Option<String>,
     pub note: String,
     /// Feature data (Engine::set_extra), e.g. extras["translation"].
-    pub extras: serde_json::Map<String, serde_json::Value>,
+    pub extras: Arc<serde_json::Map<String, serde_json::Value>>,
+}
+
+/// A position report that changed nothing else: all the UI needs of it.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct Position {
+    /// The track it is for ("" = none).
+    pub uri: String,
+    pub position_ms: i64,
+    pub position_at_ms: i64,
 }
 
 impl Snapshot {
