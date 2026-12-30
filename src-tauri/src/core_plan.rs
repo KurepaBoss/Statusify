@@ -46,6 +46,10 @@ pub const MAX_GROUP: usize = 6;
 /// enough to keep a slot free most of the time, low enough to use it for a line
 /// that would be missed otherwise.
 pub const FULL_WEIGHT: f64 = 0.2;
+/// Limits::miss and Limits::unseen as the app uses them: dropping a line is
+/// what the free slot must not lead to.
+pub const DROPPED_COST: f64 = 3000.0;
+pub const UNSEEN_COST: f64 = 1500.0;
 pub const BEAM: usize = 8;
 /// Don't raise the instrumental marker in the gap's last second.
 pub const GAP_TAIL_MS: f64 = 1000.0;
@@ -179,11 +183,15 @@ pub struct Limits {
     pub two_lines: bool,
     /// FULL_WEIGHT, or 0 to use every slot as soon as there is a line for it.
     pub full: f64,
+    /// What a line that is never sent costs, on top of its length.
+    pub miss: f64,
+    /// What a line that is sent but out of sight on the card costs on top.
+    pub unseen: f64,
 }
 
 impl Default for Limits {
     fn default() -> Self {
-        Limits { calls: 5, window_ms: 20000.0, max_state: 128, horizon_ms: PLAN_HORIZON_MS, even: false, font: Font::Normal, card: None, two_lines: false, full: 0.0 }
+        Limits { calls: 5, window_ms: 20000.0, max_state: 128, horizon_ms: PLAN_HORIZON_MS, even: false, font: Font::Normal, card: None, two_lines: false, full: 0.0, miss: MISSED_LINE_COST, unseen: 0.0 }
     }
 }
 
@@ -341,7 +349,7 @@ pub fn plan(units: &[Unit], pos_ms: f64, history_ms: &[f64], shown: &[String], g
                 let stay = if k == Kind::Blank || on {
                     0.0
                 } else if k == Kind::Line {
-                    (eu - su) + MISSED_LINE_COST
+                    (eu - su) + lim.miss
                 } else if k == Kind::Gap {
                     GAP_WEIGHT * (eu - su).min(8000.0)
                 } else {
@@ -391,7 +399,7 @@ pub fn plan(units: &[Unit], pos_ms: f64, history_ms: &[f64], shown: &[String], g
                         if j > u {
                             before += sep[j];
                             if card as i64 - before < chars[j].min(READABLE) {
-                                hidden += HIDDEN_WEIGHT * (end[j] - start[j]);
+                                hidden += lim.unseen + HIDDEN_WEIGHT * (end[j] - start[j]);
                             }
                         }
                         before += chars[j];
@@ -400,7 +408,7 @@ pub fn plan(units: &[Unit], pos_ms: f64, history_ms: &[f64], shown: &[String], g
                     if let (true, Some(card), true) = (lim.two_lines, lim.card, j > u) {
                         let lines: Vec<&str> = group.iter().map(String::as_str).collect();
                         let sight = in_sight(&lines, card);
-                        hidden = (1..lines.len()).filter(|i| !sight[*i]).map(|i| HIDDEN_WEIGHT * (end[u + i] - start[u + i])).sum();
+                        hidden = (1..lines.len()).filter(|i| !sight[*i]).map(|i| lim.unseen + HIDDEN_WEIGHT * (end[u + i] - start[u + i])).sum();
                     }
                     if let Err(p) = gids.binary_search(&tid[j]) {
                         gids.insert(p, tid[j]);

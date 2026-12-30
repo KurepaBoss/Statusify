@@ -269,7 +269,7 @@ impl Settings {
     /// whose letters count twice only half as many fit on a line; a lyric that
     /// goes on to a second line has room for them all.
     fn lyric_limits(&self, title: &str, artist: &str, album: &str) -> Limits {
-        let lim = Limits { calls: RATE_CALLS, window_ms: RATE_WINDOW.as_secs_f64() * 1000.0, even: true, ..Default::default() };
+        let lim = Limits { calls: RATE_CALLS, window_ms: RATE_WINDOW.as_secs_f64() * 1000.0, even: true, miss: plan::DROPPED_COST, unseen: plan::UNSEEN_COST, ..Default::default() };
         let template = self.lyric_template();
         let room = state_room(template, title, artist, album);
         if self.two_lines() {

@@ -336,7 +336,7 @@ fn replay_with_other_changes() {
             // v3.6.0 did not know what a card with two lines shows.
             let old = Limits { card: l.card.filter(|_| !l.two_lines), two_lines: false, ..l };
             sc.spawn(move || run(format!("{tag}, v3.6.0"), l.two_lines, old));
-            sc.spawn(move || run(tag.to_string(), l.two_lines, Limits { full: FULL_WEIGHT, ..l }));
+            sc.spawn(move || run(tag.to_string(), l.two_lines, Limits { full: FULL_WEIGHT, miss: DROPPED_COST, unseen: UNSEEN_COST, ..l }));
         }
     });
 }
