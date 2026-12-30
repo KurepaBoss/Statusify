@@ -11,10 +11,14 @@
 //! Discord.
 //!
 //! Every SET_ACTIVITY frame, the paused indicator included, goes through one
-//! ledger and never leaves while it is full: Discord drops what is over 5 per
-//! 20 s. A clear is not such a frame: the connection hangs up and dials again
-//! (discord::Update), Discord drops the closed socket's activity at once, so a
-//! clear never waits for a slot and never takes one. A pause is acted on only
+//! ledger and never leaves while it is full. Discord's own client sends at most
+//! 5 changes of the user's presence per 20 s and holds back the newest one when
+//! that is used up. The limit is shared with changes we never see (idle, a
+//! detected game, another app), so we plan with RATE_CALLS and leave the rest.
+//! A clear never waits: the connection hangs up and dials again
+//! (discord::Update) and Discord drops the closed socket's activity at once.
+//! That is a change of the presence too, so it does take a slot. A slot counts
+//! from Discord's answer, not from when we sent. A pause is acted on only
 //! once it has lasted PAUSE_HOLD, so a quick pause/resume sends nothing. The
 //! paused indicator, being a frame, also leaves a slot free for the resume.
 //! The ledger survives a Discord reconnect.
@@ -34,7 +38,12 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 
-pub const RATE_CALLS: usize = 5;
+/// Discord's limit on changes of the user's presence per RATE_WINDOW, whoever
+/// makes them.
+pub const DISCORD_CALLS: usize = 5;
+/// How many of those the lyrics use. The one left over keeps a change that is
+/// not ours from holding back the lyrics behind it.
+pub const RATE_CALLS: usize = 4;
 pub const RATE_WINDOW: Duration = Duration::from_secs(20);
 pub const MAX_STATE: usize = 128;
 /// A seek, a stall or a big offset change moves playback off the clock a
@@ -58,7 +67,7 @@ pub const PAUSE_HOLD: Duration = Duration::from_millis(1500);
 /// (show_paused_rpc): the resume that follows can always put the presence
 /// back at once. An indicator that took the last slot would leave the
 /// profile showing "Paused", with music playing, until the window freed one
-/// (up to 20 s). A plain clear takes no slot (it is a hang-up), so it needs
+/// (up to 20 s). A plain clear never waits (it is a hang-up), so it needs
 /// no reserve.
 pub const PAUSE_RESERVE: usize = 1;
 /// A resume with the profile still up leaves its progress bar behind by the
@@ -609,12 +618,25 @@ enum Owed {
     Blacklist,
 }
 
+/// One change of the presence in the ledger.
+#[derive(Clone, Copy, Debug)]
+struct Slot {
+    /// When Discord answered it; until then, when it was sent.
+    at: Instant,
+    /// A hang-up (a clear, a dropped connection), not a frame.
+    clear: bool,
+    answered: bool,
+}
+
 pub struct Presence {
     fresh: bool,
-    /// When the frames of the last RATE_WINDOW were sent: every SET_ACTIVITY,
-    /// the paused indicator included (a clear is a hang-up and takes no slot).
+    /// Our presence changes of the last RATE_WINDOW: every SET_ACTIVITY, the
+    /// paused indicator included, and every hang-up that took a presence down.
     /// Survives a Discord reconnect.
-    rl: VecDeque<Instant>,
+    rl: VecDeque<Slot>,
+    /// Slots the frames may use (RATE_CALLS). A field only so that a test can
+    /// show what the spare one is for by using it.
+    frame_calls: usize,
     last_uri: Option<String>,
     was_playing: bool,
     /// When the current track (or resume) began, and why it waits.
@@ -671,6 +693,7 @@ impl Presence {
         Presence {
             fresh: true,
             rl: VecDeque::new(),
+            frame_calls: RATE_CALLS,
             last_uri: None,
             was_playing: false,
             settle: None,
@@ -705,9 +728,13 @@ impl Presence {
     /// hangs up right after READY would otherwise hand out 5 fresh frames
     /// per cycle.
     fn restart(&mut self, enabled: bool, now: Instant) {
-        let rl = std::mem::take(&mut self.rl);
+        if self.have_presence {
+            self.cleared(now);
+        }
+        let (rl, frame_calls) = (std::mem::take(&mut self.rl), self.frame_calls);
         *self = Presence::new(enabled, now);
         self.rl = rl;
+        self.frame_calls = frame_calls;
     }
 
     /// Forget what was published so the next tick starts clean.
@@ -737,7 +764,7 @@ impl Presence {
     }
 
     fn prune(&mut self, now: Instant) {
-        while self.rl.front().is_some_and(|t| now.duration_since(*t) >= RATE_WINDOW) {
+        while self.rl.front().is_some_and(|s| now.saturating_duration_since(s.at) >= RATE_WINDOW) {
             self.rl.pop_front();
         }
     }
@@ -745,7 +772,39 @@ impl Presence {
     /// Slots left in the window.
     fn free_slots(&mut self, now: Instant) -> usize {
         self.prune(now);
-        RATE_CALLS.saturating_sub(self.rl.len())
+        self.calls().saturating_sub(self.rl.len())
+    }
+
+    /// How many entries the ledger may hold. A clear of our own is what the
+    /// spare slot is for; without one in the window it stays free.
+    fn calls(&self) -> usize {
+        if self.rl.iter().any(|s| s.clear) { DISCORD_CALLS } else { self.frame_calls }
+    }
+
+    fn note(&mut self, now: Instant, clear: bool) {
+        self.rl.push_back(Slot { at: now, clear, answered: clear });
+    }
+
+    /// The presence went down with its connection: Discord counts that.
+    fn cleared(&mut self, now: Instant) {
+        self.note(now, true);
+        self.have_presence = false;
+    }
+
+    /// Discord answered the last frame at `at`. It can take seconds (a new
+    /// cover), and only then does Discord count the change; a hang-up queued
+    /// behind the frame waited for the same answer.
+    pub fn answered(&mut self, at: Instant) {
+        let Some(i) = self.rl.iter().position(|s| !s.answered) else { return };
+        let mut moved = Duration::ZERO;
+        for s in self.rl.range_mut(i..) {
+            s.answered = true;
+            moved = moved.max(at.saturating_duration_since(s.at));
+            s.at = s.at.max(at);
+        }
+        if moved > Duration::from_millis(100) {
+            self.upcoming = None; // planned with slots that free later now
+        }
     }
 
     fn avail(&mut self, now: Instant) -> bool {
@@ -759,7 +818,7 @@ impl Presence {
 
     /// A presence frame went out.
     fn sent(&mut self, now: Instant) {
-        self.rl.push_back(now);
+        self.note(now, false);
         self.have_presence = true;
         self.owed = None;
         self.seek_fix_at = None;
@@ -784,12 +843,12 @@ impl Presence {
         let indicator = why == Owed::Pause && s.show_paused && snap.track.as_ref().is_some_and(|t| !t.blacklisted);
         if !indicator {
             // A clear goes out at once: the connection hangs up instead of
-            // sending a frame (discord::Update), so it takes no slot and
-            // leaves the ledger as it was for the frame that follows.
+            // sending a frame (discord::Update), so it never waits. It does
+            // take a slot.
             self.owed = None;
             if self.have_presence {
                 out.push(Effect::Send(None));
-                self.have_presence = false;
+                self.cleared(now);
                 out.push(Effect::Log("RPC cleared".into()));
             }
             if why == Owed::Pause {
@@ -803,7 +862,7 @@ impl Presence {
             return;
         }
         self.owed = None;
-        self.rl.push_back(now);
+        self.note(now, false);
         out.push(Effect::Send(Some(build_activity(snap, &[PAUSED_TEXT.to_string()], false, s, now_ms))));
         self.have_presence = true;
         out.push(Effect::Log("RPC paused indicator".into()));
@@ -982,9 +1041,9 @@ impl Presence {
                 self.units = plan::build_units(&snap.lyrics, snap.duration_ms, &gaps);
                 self.plan_src = Some((snap.lyrics.clone(), snap.duration_ms));
             }
-            let hist: Vec<f64> = self.rl.iter().map(|x| pos - now.duration_since(*x).as_secs_f64() * 1000.0).collect();
+            let hist: Vec<f64> = self.rl.iter().map(|x| pos - now.saturating_duration_since(x.at).as_secs_f64() * 1000.0).collect();
             let wait = self.gate_until(known).map_or(0.0, |c| c.saturating_duration_since(now).as_secs_f64() * 1000.0);
-            let lim = s.lyric_limits(&track.title, s.artist_of(track), &track.album);
+            let lim = Limits { calls: self.calls(), ..s.lyric_limits(&track.title, s.artist_of(track), &track.album) };
             self.upcoming = Some(plan::plan(&self.units, pos, &hist, &self.shown, pos + wait, lim));
             self.plan_anchor = (pos, now);
         }
@@ -1068,6 +1127,9 @@ pub async fn run_loop(engine: Arc<Engine>, tx: mpsc::UnboundedSender<crate::disc
         let now = Instant::now();
         let now_ms = crate::state::now_ms();
         let s = Settings::from_engine(&engine, &snap);
+        if let Some(at) = crate::discord::LINK.take_answer() {
+            p.answered(at);
+        }
         if engine.core.with(|c| std::mem::take(&mut c.test_request)) {
             if snap.discord_user.is_some() {
                 if p.has_slot(now) {

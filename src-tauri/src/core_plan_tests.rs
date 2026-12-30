@@ -219,11 +219,11 @@ fn replay_saved_songs() {
         let serif = crate::font::Font::Serif;
         for (name, lim) in [
             ("two lines", two),
-            ("1L before", two),
+            ("two lines 4", Limits { calls: 4, ..two }),
             ("1L now", Limits { card: Some(34), ..two }),
-            ("serif before", Limits { max_state: 64, ..two }),
-            ("serif room", Limits { max_state: 128, font: serif, ..two }),
+            ("1L now 4", Limits { calls: 4, card: Some(34), ..two }),
             ("serif now", Limits { max_state: 128, font: serif, card: Some(30), ..two }),
+            ("serif now 4", Limits { calls: 4, max_state: 128, font: serif, card: Some(30), ..two }),
         ] {
             sc.spawn(move || run(name, lim));
         }

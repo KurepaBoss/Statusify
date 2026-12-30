@@ -782,7 +782,7 @@ fn rate_audit(times: &[Instant]) -> Value {
     }
     let tightest = (presence::RATE_CALLS..times.len()).map(|j| ms(times[j].duration_since(times[j - presence::RATE_CALLS]))).fold(f64::INFINITY, f64::min);
     json!({"frames": times.len(), "max_frames_in_any_20s": max_in_window, "frames_over_budget": violating,
-           "tightest_6_frame_span_ms": if tightest.is_finite() { json!(r1(tightest)) } else { Value::Null }})
+           "tightest_over_budget_span_ms": if tightest.is_finite() { json!(r1(tightest)) } else { Value::Null }})
 }
 
 /// How well the presence followed a song played from `t0` at 1x without
@@ -1687,7 +1687,7 @@ fn pause_resume_flapping_through_the_whole_pipeline_stays_inside_the_budget() {
             let r = h.await.unwrap();
             eprintln!("{r:?}");
             assert!(r.toggles >= 3, "{r:?}");
-            assert!(r.max_in_20s <= presence::RATE_CALLS, "more than 5 frames in 20 s: {r:?}");
+            assert!(r.max_in_20s <= presence::RATE_CALLS, "more than RATE_CALLS frames in 20 s: {r:?}");
             // A clear never waits for a slot, so a resume may: pausing and
             // resuming every few seconds can leave the profile blank for a
             // while (bounded) as music plays (2026-11-25).
@@ -1739,7 +1739,7 @@ fn a_discord_that_hangs_up_after_ready_never_gets_more_than_5_frames_per_20_s() 
         eprintln!("{r:?}");
         assert!(r.readys >= 5, "the test needs several cycles: {r:?}");
         assert!(r.frames >= 3, "and some frames to count: {r:?}");
-        assert!(r.max_in_20s <= presence::RATE_CALLS, "more than 5 frames in 20 s across reconnects: {r:?}");
+        assert!(r.max_in_20s <= presence::RATE_CALLS, "more than RATE_CALLS frames in 20 s across reconnects: {r:?}");
     });
 }
 
@@ -1812,7 +1812,7 @@ fn a_flapping_bridge_socket_never_gets_more_than_5_frames_per_20_s() {
             let r = h.await.unwrap();
             eprintln!("{r:?}");
             assert!(r.drops >= 4, "{r:?}");
-            assert!(r.max_in_20s <= presence::RATE_CALLS, "more than 5 frames in 20 s: {r:?}");
+            assert!(r.max_in_20s <= presence::RATE_CALLS, "more than RATE_CALLS frames in 20 s: {r:?}");
             if r.reconnect_ms <= 500 {
                 assert_eq!(r.clears, 0, "a blip of 250 ms is under the hold and sends no clear: {r:?}");
             }
@@ -1846,7 +1846,7 @@ fn bench_h_pause_flapping() {
         );
         // (the numbers are in the file first; a run that breaks the rules fails here)
         for r in &outcomes {
-            assert!(r.max_in_20s <= presence::RATE_CALLS, "more than 5 frames in 20 s: {r:?}");
+            assert!(r.max_in_20s <= presence::RATE_CALLS, "more than RATE_CALLS frames in 20 s: {r:?}");
             // A clear never waits for a slot, so a resume may: pausing and
             // resuming every few seconds can leave the profile blank for a
             // while (bounded) as music plays (2026-11-25).
@@ -1873,7 +1873,7 @@ fn bench_i_discord_hangup() {
             out.push(json!({"hangup_after_ready_ms": r.hangup_ms, "ready_count": r.readys, "frames_total": r.frames, "frames_clear": r.clears, "max_frames_in_any_20s": r.max_in_20s, "tightest_6_frames_ms": r.tightest_six_ms}));
         }
         report("i_discord_hangup_after_ready_60s", json!({"runs": out, "machine_cpu_pct_during": load.pct()}));
-        assert!(worst <= presence::RATE_CALLS, "more than 5 frames in 20 s across reconnects: {worst}");
+        assert!(worst <= presence::RATE_CALLS, "more than RATE_CALLS frames in 20 s across reconnects: {worst}");
     });
 }
 
@@ -1897,6 +1897,6 @@ fn bench_j_bridge_flap() {
                             "max_frames_in_any_20s": r.max_in_20s, "tightest_6_frames_ms": r.tightest_six_ms, "profile_right_after_last_drop_ms": r.right_after_ms}));
         }
         report("j_bridge_socket_flapping_60s", json!({"runs": out, "machine_cpu_pct_during": load.pct()}));
-        assert!(bad.is_empty(), "more than 5 frames in 20 s, or never ended right: {bad:?}");
+        assert!(bad.is_empty(), "more than RATE_CALLS frames in 20 s, or never ended right: {bad:?}");
     });
 }

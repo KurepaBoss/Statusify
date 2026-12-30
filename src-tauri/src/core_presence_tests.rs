@@ -118,7 +118,7 @@ fn known_lyrics_wait_a_short_settle_then_publish_the_sung_line() {
 }
 
 #[test]
-fn never_more_than_five_frames_per_twenty_seconds() {
+fn never_more_than_our_share_of_frames_per_twenty_seconds() {
     // A dense verse: 1.2 s lines of 70+ characters (cannot be packed much).
     let words: Vec<String> = (0..60).map(|i| format!("line {i:02} {}", "la ".repeat(22))).collect();
     let lines: Vec<(i64, &str)> = words.iter().enumerate().map(|(i, w)| (i as i64 * 1200, w.as_str())).collect();
@@ -126,10 +126,10 @@ fn never_more_than_five_frames_per_twenty_seconds() {
     let mut s = snap("spotify:track:dense", sheet(&lines), 80000);
     sim.play(0, &mut s, 0, 75000, &Settings::default());
     let times: Vec<u64> = sim.sends.iter().map(|(t, _)| *t).collect();
-    assert!(times.len() >= 15);
+    assert!(times.len() >= 12);
     for (i, t) in times.iter().enumerate() {
         let in_window = times[i..].iter().take_while(|x| **x < t + 20000).count();
-        assert!(in_window <= 5, "{in_window} frames within 20 s of {t}");
+        assert!(in_window <= RATE_CALLS, "{in_window} frames within 20 s of {t}");
     }
     assert!(sim.dropped > 0, "a dense verse drops lines and says so");
     assert!(sim.rl > 0, "and reports rate-limit waits");
@@ -470,7 +470,7 @@ fn a_seek_burst_publishes_only_where_it_ends() {
         t += 50;
         p += 50;
     }
-    assert_eq!(sim.states(), vec!["l0", "l6", "l4"], "the first seek goes out at once, the rest only the destination");
+    assert_eq!(sim.states(), vec!["l0", "l6", "l4, l5"], "the first seek goes out at once, the rest only the destination");
     let (at, _) = sim.sends.last().unwrap();
     assert!(*at >= last + 500 && *at <= last + 600, "destination sent at {at}, last seek at {last}");
     assert_eq!(sim.dropped, 0, "lines jumped over are not dropped lines");
@@ -560,14 +560,14 @@ fn a_song_that_kept_playing_through_a_blip_does_not_leave_the_bar_behind() {
 fn a_pause_clears_after_the_hold_even_with_the_ledger_full() {
     // 2026-11-25: the clear used to wait for two free slots, so a stop during
     // a busy verse left the lyric up for up to 15 s. A clear is a hang-up
-    // now: it takes no slot and goes out when the hold is over.
+    // now: it waits for no slot and goes out when the hold is over.
     let mut sim = Sim::new();
     let mut s = snap("spotify:track:a", sheet(&[(0, "first")]), 60_000);
     let set = Settings::default();
     let t = sim.play(0, &mut s, 0, 2000, &set);
     assert_eq!(sim.sends.len(), 1);
     let first = sim.sends[0].0;
-    for k in 0..4 {
+    for k in 0..RATE_CALLS as u64 - 1 {
         sim.p.record_external(sim.t0 + Duration::from_millis(t + k));
     }
     let t2 = sim.idle(t, &mut s, 2050, 3000, &set);
@@ -575,8 +575,8 @@ fn a_pause_clears_after_the_hold_even_with_the_ledger_full() {
     let (at, a) = &sim.sends[1];
     assert!(a.is_none());
     assert!(*at >= t + 1500 && *at <= t + 1600, "cleared at {at}, paused at {t}");
-    // The clear spent nothing: the ledger is as full as it was, and the
-    // resume is published when the first frame's slot frees.
+    // The clear took the spare slot: the ledger is as full as it was, and
+    // the resume is published when the first frame's slot frees.
     s.is_playing = true;
     sim.play(t2, &mut s, 2050, 20_000, &set);
     assert_eq!(sim.sends.len(), 3);
@@ -587,7 +587,7 @@ fn a_pause_clears_after_the_hold_even_with_the_ledger_full() {
 
 #[test]
 fn a_paused_indicator_that_leaves_no_slot_for_the_resume_waits() {
-    // The "⏸ Paused" presence is a real frame. 4 of 5 slots used: it would
+    // The "⏸ Paused" presence is a real frame. All but one slot used: it would
     // take the last one, and the resume would find "Paused" on the profile,
     // with music playing, and no slot to put the song back. So it waits.
     let mut sim = Sim::new();
@@ -596,7 +596,7 @@ fn a_paused_indicator_that_leaves_no_slot_for_the_resume_waits() {
     let t = sim.play(0, &mut s, 0, 2000, &set);
     assert_eq!(sim.sends.len(), 1);
     let first = sim.sends[0].0;
-    for k in 0..3 {
+    for k in 0..RATE_CALLS as u64 - 2 {
         sim.p.record_external(sim.t0 + Duration::from_millis(t + k));
     }
     let t = sim.idle(t, &mut s, 2050, 17_000, &set);
@@ -636,7 +636,7 @@ fn a_paused_indicator_still_waiting_for_a_slot_is_dropped_when_playback_resumes(
     let set = Settings { show_paused: true, ..Default::default() };
     let t = sim.play(0, &mut s, 0, 2000, &set);
     let first = sim.sends[0].0;
-    for k in 0..4 {
+    for k in 0..RATE_CALLS as u64 - 1 {
         sim.p.record_external(sim.t0 + Duration::from_millis(t + k));
     }
     let t = sim.idle(t, &mut s, 2050, 4000, &set);
@@ -660,7 +660,7 @@ fn a_paused_indicator_that_waited_is_not_revived_by_the_next_quick_pause() {
     let set = Settings { show_paused: true, ..Default::default() };
     let t = sim.play(0, &mut s, 0, 2000, &set);
     let first = sim.sends[0].0;
-    for k in 0..3 {
+    for k in 0..RATE_CALLS as u64 - 2 {
         sim.p.record_external(sim.t0 + Duration::from_millis(t + k));
     }
     let t = sim.idle(t, &mut s, 2050, 17_700, &set);
@@ -685,7 +685,7 @@ fn every_clear_goes_out_at_once_with_the_ledger_full() {
         let mut s = snap("spotify:track:a", sheet(&[(0, "first")]), 60_000);
         let on = Settings::default();
         let t = sim.play(0, &mut s, 0, 2000, &on);
-        for k in 0..4 {
+        for k in 0..RATE_CALLS as u64 - 1 {
             sim.p.record_external(sim.t0 + Duration::from_millis(t + k));
         }
         if why == "switch" {
@@ -712,7 +712,7 @@ fn the_switch_going_back_on_republishes_once_a_slot_frees() {
     let on = Settings::default();
     let off = Settings { enabled: false, ..Default::default() };
     let t = sim.play(0, &mut s, 0, 2000, &on);
-    for k in 0..4 {
+    for k in 0..RATE_CALLS as u64 - 1 {
         sim.p.record_external(sim.t0 + Duration::from_millis(t + k));
     }
     let t = sim.play(t, &mut s, 2000, 1000, &off);
@@ -734,7 +734,7 @@ fn the_switch_going_back_on_while_paused_sends_nothing_more() {
     let on = Settings::default();
     let off = Settings { enabled: false, ..Default::default() };
     let t = sim.play(0, &mut s, 0, 2000, &on);
-    for k in 0..4 {
+    for k in 0..RATE_CALLS as u64 - 1 {
         sim.p.record_external(sim.t0 + Duration::from_millis(t + k));
     }
     let t = sim.play(t, &mut s, 2000, 500, &off);
@@ -771,7 +771,7 @@ fn a_disconnect_keeps_the_rate_ledger() {
     }
     let times: Vec<u64> = sim.sends.iter().map(|s| s.0).collect();
     assert!(times.len() >= 5, "the test is not vacuous: {times:?}");
-    assert!(sim.max_per_20s() <= 5, "frames at {times:?}");
+    assert!(sim.max_per_20s() <= RATE_CALLS, "frames at {times:?}");
 }
 
 #[test]
@@ -785,9 +785,10 @@ fn a_reconnect_starts_the_screen_over_but_not_the_ledger() {
     let t = sim.play(t, &mut s, 2050, 300, &set);
     s.discord_user = Some("kurepa".into());
     sim.play(t, &mut s, 2400, 3000, &set);
-    // republished after the reconnect, and counted with the first frame
+    // republished after the reconnect, and counted with the first frame and
+    // the hang-up, which took a presence down
     assert_eq!(sim.states(), vec!["first", "first"]);
-    assert_eq!(sim.p.rl.len(), 2);
+    assert_eq!(sim.p.rl.iter().map(|s| s.clear).collect::<Vec<_>>(), vec![false, true, false]);
 }
 
 #[test]
@@ -1007,15 +1008,17 @@ fn pause_resume_flapping_stays_inside_the_budget_and_ends_right() {
     for r in flap_sweep(None, &FLAP_CADENCES, &set) {
         print_row(&r, PAUSE_RESERVE, &set);
         let name = format!("indicator {}, cadence {} ms, ends {}", set.show_paused, r.cadence, if r.end_playing { "playing" } else { "paused" });
-        assert!(r.most_in_20s <= RATE_CALLS, "{name}: more than 5 frames in 20 s");
+        assert!(r.most_in_20s <= RATE_CALLS, "{name}: more than RATE_CALLS frames in 20 s");
         if set.show_paused {
             assert_eq!(r.blank_playing_ms, 0, "{name}: the profile was blank while music played");
         } else {
             // The price of a clear that never waits: a resume needs a frame,
             // and a minute of pausing and resuming every few seconds uses
             // them up, so a resume can wait for a slot with the profile
-            // blank. Bounded, and gone once play is steady.
-            assert!(r.blank_playing_ms <= 10_000, "{name}: blank for {} ms while music played", r.blank_playing_ms);
+            // blank. Bounded, and gone once play is steady. (Discord held
+            // such a resume back before clears were counted, too: the ledger
+            // just did not know.)
+            assert!(r.blank_playing_ms <= 20_000, "{name}: blank for {} ms while music played", r.blank_playing_ms);
         }
         assert!(!r.never_right, "{name}: never ended right");
         assert!(r.right_after_ms <= FLAP_BOUND_MS, "{name}: took {} ms to end right", r.right_after_ms);
@@ -1093,6 +1096,110 @@ fn report_pause_to_clear() {
             );
         }
     }
+}
+
+// ───────────── Discord's own limiter ─────────────
+
+/// What Discord's client does with the changes it is given (read from its
+/// code, 2026-12): at most 5 go out per 20 s, the newest one waits for the
+/// next slot. `ours` are times (ms), `others` changes that are not ours.
+/// Returns how late each of ours went out; None if a newer one replaced it.
+fn through_discord(ours: &[u64], others: &[u64]) -> Vec<Option<u64>> {
+    let mut all: Vec<(u64, Option<usize>)> = ours.iter().enumerate().map(|(i, t)| (*t, Some(i))).chain(others.iter().map(|t| (*t, None))).collect();
+    all.sort();
+    let mut late = vec![None; ours.len()];
+    let (mut slots, mut newest) = (VecDeque::<u64>::new(), None::<usize>);
+    let mut waiting: Option<u64> = None;
+    let mut out = |t: u64, newest: Option<usize>, slots: &mut VecDeque<u64>| {
+        while slots.front().is_some_and(|f| *f <= t) {
+            slots.pop_front();
+        }
+        assert!(slots.len() < DISCORD_CALLS);
+        slots.push_back(t + 20_000);
+        if let Some(i) = newest {
+            late[i].get_or_insert(t - ours[i]);
+        }
+    };
+    for (t, i) in all {
+        if let Some(due) = waiting.take_if(|due| *due <= t) {
+            out(due, newest, &mut slots);
+        }
+        newest = i.or(newest);
+        while slots.front().is_some_and(|f| *f <= t) {
+            slots.pop_front();
+        }
+        if slots.len() < DISCORD_CALLS {
+            waiting = None;
+            out(t, newest, &mut slots);
+        } else {
+            waiting = Some(slots[0]);
+        }
+    }
+    if let Some(due) = waiting {
+        out(due, newest, &mut slots);
+    }
+    late
+}
+
+/// Two minutes of a busy song through that limiter, with a change that is not
+/// ours every `other` ms: (lyrics more than 0.5 s late or replaced, sent, worst).
+fn lyrics_held_back(frame_calls: usize, other: u64) -> (usize, usize, u64) {
+    let mut sim = Sim::new();
+    sim.p.frame_calls = frame_calls;
+    let mut s = snap("spotify:track:a", many_lines(100, 2500), 600_000);
+    sim.play(0, &mut s, 0, 120_000, &Settings::default());
+    let ours: Vec<u64> = sim.sends.iter().map(|x| x.0).collect();
+    let others: Vec<u64> = (1..).map(|k| k * other + 777).take_while(|t| *t < 120_000).collect();
+    let late = through_discord(&ours, &others);
+    (late.iter().filter(|l| l.is_none_or(|l| l > 500)).count(), ours.len(), late.iter().flatten().copied().max().unwrap_or(0))
+}
+
+#[test]
+fn a_change_that_is_not_ours_does_not_hold_the_lyrics_back() {
+    // 2026-12-30: lyrics froze on Discord while our log looked fine.
+    for other in [60_000u64, 21_000] {
+        let (before, now) = (lyrics_held_back(DISCORD_CALLS, other), lyrics_held_back(RATE_CALLS, other));
+        eprintln!("another change every {other} ms (held back, sent, worst ms): all 5 used {before:?}, one spare {now:?}");
+        assert!(before.0 > 0, "using all 5 must show the problem, or this proves nothing");
+        assert_eq!(now.0, 0, "{now:?}");
+    }
+}
+
+#[test]
+fn a_clear_takes_a_slot() {
+    // Sung lines, a stop, a resume: with the clear counted, nothing we send
+    // after it is held back by Discord.
+    let mut sim = Sim::new();
+    let mut s = snap("spotify:track:a", many_lines(100, 2500), 600_000);
+    let set = Settings::default();
+    let t = sim.play(0, &mut s, 0, 40_000, &set);
+    let t2 = sim.idle(t, &mut s, t as i64, 3000, &set);
+    s.is_playing = true;
+    sim.play(t2, &mut s, t as i64, 40_000, &set);
+    assert_eq!(sim.sends.iter().filter(|x| x.1.is_none()).count(), 1);
+    let ours: Vec<u64> = sim.sends.iter().map(|x| x.0).collect();
+    assert!(max_in_window(&ours) <= DISCORD_CALLS, "{ours:?}");
+    assert!(through_discord(&ours, &[]).iter().all(|l| *l == Some(0)), "{ours:?}");
+}
+
+#[test]
+fn a_slot_counts_from_discords_answer() {
+    let mut sim = Sim::new();
+    let mut s = snap("spotify:track:a", many_lines(100, 2500), 600_000);
+    let set = Settings::default();
+    let t = sim.play(0, &mut s, 0, 1000, &set);
+    let first = sim.sends[0].0;
+    // A new cover: Discord takes 6.5 s over the first frame.
+    let t = sim.play(t, &mut s, t as i64, 6500 + first - t, &set);
+    let answer = first + 6500;
+    sim.p.answered(sim.t0 + Duration::from_millis(answer));
+    sim.play(t, &mut s, t as i64, 40_000, &set);
+    let fifth = sim.sends[RATE_CALLS].0;
+    assert!(fifth >= answer + 20_000, "the slot was used again at {fifth}, Discord counted it at {answer}");
+    // An answer with nothing waiting for one changes nothing.
+    let mut p = Presence::new(true, sim.t0);
+    p.answered(sim.t0);
+    assert!(p.rl.is_empty());
 }
 
 // ───────────── randomised stress: everything at once ─────────────
@@ -1224,7 +1331,7 @@ fn stress_run(seed: u64) {
     }
     let what: Vec<String> = sim.sends.iter().map(|(t, v)| format!("{t}:{}", v.as_ref().map_or("clear".to_string(), |a| format!("{}|{}", a["details"].as_str().unwrap_or(""), a["state"].as_str().unwrap_or(""))))).collect();
     let ctx = || format!("seed {seed}, pace {pace}, show_paused {}, sends {what:?}, events: {log:?}", set.show_paused);
-    assert!(sim.max_per_20s() <= RATE_CALLS, "more than 5 frames in 20 s: {}", ctx());
+    assert!(sim.max_per_20s() <= RATE_CALLS, "more than RATE_CALLS frames in 20 s: {}", ctx());
     // What is on the profile now: the last frame sent since Discord came back.
     let shown = sim.sends.iter().rev().take_while(|(at, _)| *at >= last_disconnect).map(|(_, v)| v).next().cloned();
     let title = s.track.as_ref().unwrap().title.clone();

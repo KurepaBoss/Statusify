@@ -156,9 +156,9 @@ async fn open_pipe(prefix: &str) -> Option<UnixStream> {
 ///
 /// A clear is not a SET_ACTIVITY with a null activity: the connection hangs
 /// up (once Discord has answered the frame before it) and dials again at once.
-/// Discord drops a closed socket's activity right away, and a hang-up is not
-/// a SET_ACTIVITY, so it is outside the 5-per-20-s limit: a clear never waits
-/// for a slot and can never be the frame Discord drops (2026-11-25; before,
+/// Discord drops a closed socket's activity right away, so a clear never waits
+/// for one of our slots. Discord does count it as a change of the presence, so
+/// the presence loop's ledger does too (2026-11-25; before,
 /// a pause during a busy verse stayed on the profile for up to 15 s while the
 /// clear waited for slots).
 pub type Update = Option<Value>;
@@ -168,6 +168,8 @@ pub struct Link {
     reconnect: Notify,
     connected: AtomicBool,
     error: Mutex<String>,
+    /// When Discord last answered a SET_ACTIVITY, until the loop takes it.
+    answer: Mutex<Option<Instant>>,
     retry: Retry,
     timeout: Duration,
     /// How many lines about the connection have been logged (tests).
@@ -180,10 +182,16 @@ impl Link {
             reconnect: Notify::const_new(),
             connected: AtomicBool::new(false),
             error: Mutex::new(String::new()),
+            answer: Mutex::new(None),
             retry,
             timeout,
             log_lines: AtomicU64::new(0),
         }
+    }
+
+    /// When Discord last answered a SET_ACTIVITY, once per answer.
+    pub fn take_answer(&self) -> Option<Instant> {
+        self.answer.lock().unwrap().take()
     }
 
     /// Say something about the connection in the log.
@@ -322,6 +330,7 @@ pub async fn run_on(link: &Link, prefix: &str, app_id: String, mut rx: mpsc::Unb
                         let ended = loop {
                             if in_flight.is_some_and(|(n, _)| *ack_rx.borrow_and_update() >= n) {
                                 in_flight = None;
+                                *link.answer.lock().unwrap() = Some(Instant::now());
                             }
                             // A clear hangs up, but only once the frame
                             // before it is answered: Discord must not apply
@@ -788,7 +797,7 @@ mod unix_tests {
     }
 
     /// 2026-11-25: a clear is a hang-up (Discord drops a closed socket's
-    /// activity at once, outside the rate limit), then a quiet redial: the
+    /// activity at once), then a quiet redial: the
     /// app is not told it was disconnected, and the next activity goes out
     /// on the new connection.
     #[tokio::test]
@@ -855,5 +864,35 @@ mod unix_tests {
         assert!(hung_up(&mut rd).await);
         let r = tokio::time::timeout(Duration::from_secs(5), st_rx.recv()).await.expect("told");
         assert_eq!(r, Some(false));
+    }
+
+    /// The ledger counts from Discord's answer: it is noted when it comes,
+    /// not when the frame goes out, and handed over once.
+    #[tokio::test]
+    async fn the_answer_to_a_frame_is_noted_once() {
+        let dir = std::env::temp_dir().join(format!("statusify-test-answer-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let prefix = format!("{}/ipc-", dir.display());
+        let listener = UnixListener::bind(format!("{prefix}0")).unwrap();
+        let (tx, rx) = mpsc::unbounded_channel();
+        let l = link();
+        tokio::spawn(async move { run_on(l, &prefix, "123".into(), rx, |_| {}).await });
+        let (mut rd, mut wr) = accept(&listener).await;
+        tx.send(Some(json!({"state": "line 1"}))).unwrap();
+        let f = read_frame(&mut rd).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(l.take_answer().is_none(), "sent, not answered yet");
+        let before = Instant::now();
+        answer(&mut wr, &f).await;
+        let mut got = None;
+        for _ in 0..100 {
+            got = l.take_answer();
+            if got.is_some() { break }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(got.expect("the answer was noted") >= before);
+        assert!(l.take_answer().is_none(), "handed over once");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
