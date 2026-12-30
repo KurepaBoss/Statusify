@@ -347,3 +347,11 @@ test("only the bridge's own messages are clickable, and not while a repair runs"
   assert.equal(L.footerNotice("", "No Discord Application ID yet. Add one in Settings, under Discord, to show your status.", "").fix, false);
   assert.equal(L.footerNotice("", "Hotkey ctrl+alt+n is taken by another app", "").fix, false);
 });
+
+test("a slow frame holds the page slide up instead of skipping it", () => {
+  assert.equal(L.slideStep(null), 16); // moves on the very first frame
+  assert.equal(L.slideStep(5), 5); // 200 Hz
+  assert.equal(L.slideStep(16.7), 16.7);
+  assert.equal(L.slideStep(180), 34);
+  assert.equal(L.slideStep(-1), 0);
+});

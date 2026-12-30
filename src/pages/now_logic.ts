@@ -369,7 +369,10 @@ export function fitActions(order: string[], widths: Record<string, number>, avai
 
 // ── Page switcher: sliding and dragging (statusify_ui_backdrop) ──
 
-export const SLIDE_MS = 420;
+export const SLIDE_MS = 260;
+const SLIDE_STEP_MS = 34; // the most one frame moves the slide on (two frames at 60 Hz)
+/** How far a frame moves the slide on, `dt` ms after the last one (null: the first). */
+export const slideStep = (dt: number | null) => (dt === null ? 16 : clamp(dt, 0, SLIDE_STEP_MS));
 export const DRAG_START_PX = 12; // a press becomes a drag only past this, so clicks still click
 export const DRAG_SWITCH_PX = 60; // released past this, the drag goes to the next page
 export const FLICK_PX_PER_S = 900; // ... or thrown at least this fast

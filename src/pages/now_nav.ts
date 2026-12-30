@@ -1,7 +1,7 @@
 // The page switcher's motion (statusify_ui_backdrop: _slide_to / _slide_step /
 // _drag_*). main.ts (the shell's) only toggles which page is `.on`; this
 // watches body[data-page] and turns that into Python's behaviour:
-//   * the pages slide sideways according to tab order (420 ms ease-out quart),
+//   * the pages slide sideways according to tab order (260 ms ease-out quart),
 //     the leaving page too, and a click mid-slide carries on from where the
 //     pages are rather than jumping;
 //   * the pill under the selected tab slides with them;
@@ -28,7 +28,7 @@ export function startNav() {
   let cur = "";
   let pillPos = 0; // tab index the pill sits at (fractional while moving)
   let pos: Record<string, number> = {}; // page -> x in page widths while pages move
-  let slide: { plan: Record<string, [number, number]>; t0: number; to: string; p0: number; p1: number } | null = null;
+  let slide: { plan: Record<string, [number, number]>; ms: number; last: number | null; to: string; p0: number; p1: number } | null = null;
   let raf = 0;
 
   const animated = () => document.documentElement.dataset.anim !== "off";
@@ -76,7 +76,11 @@ export function startNav() {
     raf = 0;
     const s = slide;
     if (!s) return;
-    const t = (now - s.t0) / L.SLIDE_MS;
+    // It moves from the first frame on. A slow one (the page coming in is laid
+    // out and painted) holds the slide up instead of skipping part of it.
+    s.ms += L.slideStep(s.last === null ? null : now - s.last);
+    s.last = now;
+    const t = s.ms / L.SLIDE_MS;
     const e = L.easeOut(L.clamp(t));
     for (const [p, [x0, x1]] of Object.entries(s.plan)) pos[p] = x0 + (x1 - x0) * e;
     apply();
@@ -95,7 +99,7 @@ export function startNav() {
     pages.classList.add("sliding");
     const plan = L.slidePlan(from, to, ids);
     pos = Object.fromEntries(Object.entries(plan).map(([p, [x0]]) => [p, x0]));
-    slide = { plan, t0: performance.now(), to, p0: pillPos, p1: ids.indexOf(to) };
+    slide = { plan, ms: 0, last: null, to, p0: pillPos, p1: ids.indexOf(to) };
     cancelAnimationFrame(raf);
     apply();
     raf = requestAnimationFrame(step);

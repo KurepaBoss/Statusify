@@ -4,6 +4,7 @@
 /// <reference types="vite/client" />
 import { listen } from "@tauri-apps/api/event";
 import { call, onSnapshot, position, type Snapshot } from "../api";
+import { SLIDE_MS } from "./now_logic";
 import "./history.css";
 
 const PAGE = 60; // plays per page ("Show more" adds this many)
@@ -135,17 +136,24 @@ let nowEls: { row: Row; when: HTMLElement }[] = [];
 const query = () => q.value.trim();
 
 // ── List ──
+let lastJson = "";
 async function load(opts: { toTop?: boolean } = {}) {
   const seq = ++loadSeq;
   try {
     const r = await call<ListResp>("history", "list", { query: query(), limit });
     if (seq !== loadSeq) return;
+    // Nothing new: the list on screen stays as it is.
+    const json = JSON.stringify(r);
+    const same = json === lastJson && !opts.toTop;
+    lastJson = json;
     data = r;
+    if (same) return updateWhen();
     caption.textContent = r.caption || " ";
     render(opts.toTop);
   } catch (e) {
     if (seq !== loadSeq) return;
     data = null;
+    lastJson = "";
     body.replaceChildren(el("div", "h-empty", `History is unavailable: ${e}`));
   }
 }
@@ -561,7 +569,8 @@ export function mount(rootEl: HTMLElement) {
 
 export function show() {
   visible = true;
-  scheduleReload(0);
+  // With a list to show already, not while the page slides in.
+  scheduleReload(data ? SLIDE_MS + 60 : 0);
 }
 
 export function hide() {

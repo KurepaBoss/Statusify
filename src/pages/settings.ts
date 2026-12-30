@@ -8,6 +8,7 @@ import { getPrefs, initTheme, onPrefs, refreshPrefs, setPrefs, type Prefs } from
 import { availableText, changelogText, checkFailedMessage, checkMessage, installLabel, shouldAutoShow, updateDescription, type CheckResult, type UpdateInfo } from "./settings_update";
 import { PLAYER_NAMES, guideStatus, guideSteps, type GuideState, type Player } from "./settings_guide";
 import { type SettingsPage, arrow, settingsLayout } from "./settings_layout";
+import { SLIDE_MS } from "./now_logic";
 import "./settings.css";
 
 initTheme();
@@ -415,6 +416,7 @@ async function restartNow() {
 
 // ── the page ─────────────────────────────────────────────────────
 let visible = false;
+let showTimer = 0;
 let logTimer = 0;
 let logBox: HTMLElement;
 const logShown = () => !(P().collapsed ?? ["log"]).includes("log");
@@ -1649,14 +1651,19 @@ export function mount(root: HTMLElement) {
 
 export function show() {
   visible = true;
-  void refreshPrefs();
-  void refreshShell();
   void pollLog(true);
+  // Changes arrive as events; this only makes sure, so not while the page slides in.
+  window.clearTimeout(showTimer);
+  showTimer = window.setTimeout(() => {
+    void refreshPrefs();
+    void refreshShell();
+  }, SLIDE_MS + 60);
   window.clearInterval(logTimer);
   logTimer = window.setInterval(() => void pollLog(), 1500);
 }
 
 export function hide() {
   visible = false;
+  window.clearTimeout(showTimer);
   window.clearInterval(logTimer);
 }
